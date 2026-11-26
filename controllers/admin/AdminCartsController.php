@@ -407,54 +407,61 @@ class AdminCartsControllerCore extends AdminController
         if ($this->hasEditPermission()) {
             $idCustomer = Tools::getIntValue('id_customer');
             $customer = new Customer((int) $idCustomer);
+            if (! Validate::isLoadedObject($customer)) {
+                throw new PrestaShopException("Customer with ID $idCustomer not found");
+            }
             $this->context->customer = $customer;
             $idCart = Tools::getIntValue('id_cart');
             if (!$idCart) {
                 $idCart = $customer->getLastCart(false);
             }
-            $this->context->cart = new Cart((int) $idCart);
+            $cart = new Cart((int) $idCart);
+            $this->context->cart = $cart;
 
-            if (!$this->context->cart->id) {
-                $this->context->cart->recyclable = 0;
-                $this->context->cart->gift = 0;
-            }
-
-            if (!$this->context->cart->id_customer) {
-                $this->context->cart->id_customer = $idCustomer;
-            }
-            if (Validate::isLoadedObject($this->context->cart) && $this->context->cart->OrderExists()) {
-                return;
-            }
-            if (!$this->context->cart->secure_key) {
-                $this->context->cart->secure_key = $this->context->customer->secure_key;
-            }
-            if (!$this->context->cart->id_shop) {
-                $this->context->cart->id_shop = (int) $this->context->shop->id;
-            }
-            if (!$this->context->cart->id_lang) {
-                $this->context->cart->id_lang = (($idLang = Tools::getIntValue('id_lang')) ? $idLang : Configuration::get('PS_LANG_DEFAULT'));
-            }
-            if (!$this->context->cart->id_currency) {
-                $this->context->cart->id_currency = (($idCurrency = Tools::getIntValue('id_currency')) ? $idCurrency : Configuration::get('PS_CURRENCY_DEFAULT'));
+            if (Validate::isLoadedObject($cart)) {
+                if ($cart->OrderExists()) {
+                    return;
+                }
+                if ((int)$cart->id_customer !== $idCustomer) {
+                    throw new PrestaShopException("Attempt to associate cart that belongs to different customer");
+                }
+            } else {
+                $cart->recyclable = 0;
+                $cart->gift = 0;
+                $cart->id_customer = $idCustomer;
             }
 
-            $addresses = $customer->getAddresses((int) $this->context->cart->id_lang);
+
+            if (!$cart->secure_key) {
+                $cart->secure_key = $this->context->customer->secure_key;
+            }
+            if (!$cart->id_shop) {
+                $cart->id_shop = (int) $this->context->shop->id;
+            }
+            if (!$cart->id_lang) {
+                $cart->id_lang = (($idLang = Tools::getIntValue('id_lang')) ? $idLang : Configuration::get('PS_LANG_DEFAULT'));
+            }
+            if (!$cart->id_currency) {
+                $cart->id_currency = (($idCurrency = Tools::getIntValue('id_currency')) ? $idCurrency : Configuration::get('PS_CURRENCY_DEFAULT'));
+            }
+
+            $addresses = $customer->getAddresses((int) $cart->id_lang);
             $idAddressDelivery = Tools::getIntValue('id_address_delivery');
             $idAddressInvoice = Tools::getIntValue('id_address_delivery');
 
-            if (!$this->context->cart->id_address_invoice && isset($addresses[0])) {
-                $this->context->cart->id_address_invoice = (int) $addresses[0]['id_address'];
-            } elseif ($idAddressInvoice) {
-                $this->context->cart->id_address_invoice = (int) $idAddressInvoice;
+            if (!$cart->id_address_invoice && isset($addresses[0])) {
+                $cart->id_address_invoice = (int) $addresses[0]['id_address'];
+            } elseif ($idAddressInvoice && $this->isCustomerAddress($idAddressInvoice, $addresses)) {
+                $cart->id_address_invoice = (int) $idAddressInvoice;
             }
-            if (!$this->context->cart->id_address_delivery && isset($addresses[0])) {
-                $this->context->cart->id_address_delivery = $addresses[0]['id_address'];
-            } elseif ($idAddressDelivery) {
-                $this->context->cart->id_address_delivery = (int) $idAddressDelivery;
+            if (!$cart->id_address_delivery && isset($addresses[0])) {
+                $cart->id_address_delivery = $addresses[0]['id_address'];
+            } elseif ($idAddressDelivery && $this->isCustomerAddress($idAddressDelivery, $addresses)) {
+                $cart->id_address_delivery = (int) $idAddressDelivery;
             }
-            $this->context->cart->setNoMultishipping();
-            $this->context->cart->save();
-            $currency = new Currency((int) $this->context->cart->id_currency);
+            $cart->setNoMultishipping();
+            $cart->save();
+            $currency = new Currency((int) $cart->id_currency);
             $this->context->currency = $currency;
         }
     }
@@ -1291,4 +1298,20 @@ class AdminCartsControllerCore extends AdminController
 
 		parent::postProcess();
 	}
+
+    /**
+     * @param int $addressId
+     * @param array $addresses
+     * @return bool
+     */
+    protected function isCustomerAddress(int $addressId, array $addresses): bool
+    {
+        foreach ($addresses as $address) {
+            $addrId = (int)$address['id_address'];
+            if ($addrId === $addressId) {
+                return true;
+            }
+        }
+        return false;
+    }
 }
