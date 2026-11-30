@@ -130,7 +130,7 @@
 					$(this).find('.charged-weight').html((volumetric > weight ? '<strong>' : '') + charged.toFixed(2) + ' ' + unit + (volumetric > weight ? '</strong>' : ''));
 				});
 			}
-			$('#width, #height, #depth, #weight').on('keyup change', refreshVolumetricWeights);
+			$('#width, #height, #depth, #weight').on('input change', refreshVolumetricWeights);
 			refreshVolumetricWeights();
 		});
 	</script>
