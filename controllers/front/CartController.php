@@ -80,6 +80,35 @@ class CartControllerCore extends FrontController
         $this->customization_id = Tools::getIntValue('id_customization');
         $this->qty = abs(Tools::getIntValue('qty', 1));
         $this->id_address_delivery = Tools::getIntValue('id_address_delivery');
+
+        if ($this->customization_id && !$this->isCustomizationInCart($this->customization_id)) {
+            $this->errors[] = Tools::displayError('This customization is not in your cart.', !Tools::getValue('ajax'));
+        }
+    }
+
+    /**
+     * Returns true if the customization belongs to the current cart
+     *
+     * @param int $idCustomization
+     *
+     * @return bool
+     *
+     * @throws PrestaShopException
+     */
+    protected function isCustomizationInCart($idCustomization)
+    {
+        $cart = $this->context->cart;
+        if (!Validate::isLoadedObject($cart)) {
+            return false;
+        }
+
+        return (bool) Db::getInstance()->getValue(
+            (new DbQuery())
+                ->select('`id_customization`')
+                ->from('customization')
+                ->where('`id_customization` = '.(int) $idCustomization)
+                ->where('`id_cart` = '.(int) $cart->id)
+        );
     }
 
     /**
