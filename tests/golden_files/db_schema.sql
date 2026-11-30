@@ -1194,6 +1194,18 @@ CREATE TABLE `PREFIX_log` (
   KEY `message` (`message`(150),`severity`,`error_code`,`object_type`,`object_id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
+CREATE TABLE `PREFIX_login_failure` (
+  `id_login_failure` int(11) unsigned NOT NULL AUTO_INCREMENT,
+  `context` varchar(16) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci NOT NULL,
+  `identifier` varchar(64) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci NOT NULL,
+  `ip` varchar(45) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci NOT NULL,
+  `date_add` datetime NOT NULL,
+  PRIMARY KEY (`id_login_failure`),
+  KEY `context_identifier` (`context`,`identifier`,`date_add`),
+  KEY `context_ip` (`context`,`ip`,`date_add`),
+  KEY `date_add` (`date_add`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
 CREATE TABLE `PREFIX_mail` (
   `id_mail` int(11) unsigned NOT NULL AUTO_INCREMENT,
   `recipient_type` enum('to','bcc') CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci NOT NULL DEFAULT 'to',

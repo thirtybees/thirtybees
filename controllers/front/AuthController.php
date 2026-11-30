@@ -331,14 +331,18 @@ class AuthControllerCore extends FrontController
             $this->errors[] = Tools::displayError('Password is required.');
         } elseif (!Validate::isPasswd($passwd)) {
             $this->errors[] = Tools::displayError('Invalid password.');
+        } elseif (LoginThrottle::isBlocked(LoginThrottle::CONTEXT_CUSTOMER, $email)) {
+            $this->errors[] = Tools::displayError('Too many failed attempts. Please try again later.');
         } else {
             $customer = new Customer();
             $authentication = $customer->getByEmail(trim($email), trim($passwd));
             if (isset($authentication->active) && !$authentication->active) {
                 $this->errors[] = Tools::displayError('Your account isn\'t available at this time, please contact us');
             } elseif (!$authentication || !$customer->id) {
+                LoginThrottle::registerFailure(LoginThrottle::CONTEXT_CUSTOMER, $email);
                 $this->errors[] = Tools::displayError('Authentication failed.');
             } else {
+                LoginThrottle::clearFailures(LoginThrottle::CONTEXT_CUSTOMER, $email);
                 $this->context->cookie->id_compare = isset($this->context->cookie->id_compare) ? $this->context->cookie->id_compare: CompareProduct::getIdCompareByIdCustomer($customer->id);
                 $this->context->cookie->id_customer = (int) ($customer->id);
                 $this->context->cookie->customer_lastname = $customer->lastname;

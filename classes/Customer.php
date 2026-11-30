@@ -728,6 +728,10 @@ class CustomerCore extends ObjectModel
         $result = Db::readOnly()->getRow($sql);
 
         if (!$result) {
+            if ($plainTextPassword) {
+                // spend the same time as for an existing account
+                password_verify($plainTextPassword, Tools::getDummyPasswordHash());
+            }
             return false;
         }
 

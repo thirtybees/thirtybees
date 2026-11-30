@@ -510,6 +510,24 @@ class CoreModelsCore
             ],
         ];
 
+        $loginFailure = [
+            'table' => 'login_failure',
+            'primary' => 'id_login_failure',
+            'fields' => [
+                'context'    => ['type' => ObjectModel::TYPE_STRING, 'size' => 16, 'required' => true],
+                'identifier' => ['type' => ObjectModel::TYPE_STRING, 'size' => 64, 'required' => true],
+                'ip'         => ['type' => ObjectModel::TYPE_STRING, 'size' => 45, 'required' => true],
+                'date_add'   => ['type' => ObjectModel::TYPE_DATE, 'required' => true],
+            ],
+            'keys' => [
+                'login_failure' => [
+                    'context_identifier' => ['type' => ObjectModel::KEY, 'columns' => ['context', 'identifier', 'date_add']],
+                    'context_ip'         => ['type' => ObjectModel::KEY, 'columns' => ['context', 'ip', 'date_add']],
+                    'date_add'           => ['type' => ObjectModel::KEY, 'columns' => ['date_add']],
+                ],
+            ],
+        ];
+
         $memcachedServers = [
             'table' => 'memcached_servers',
             'primary' => 'id_memcached_server',
@@ -1300,6 +1318,7 @@ class CoreModelsCore
             'ImageEntityType' => $imageEntityType,
             'ImageRegeneration' => $imageRenegeration,
             'ImportMatch' => $importMatch,
+            'LoginFailure' => $loginFailure,
             'MemcachedServers' => $memcachedServers,
             'MessageReaded' => $messageReaded,
             'Module' => $module,

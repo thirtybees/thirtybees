@@ -58,16 +58,17 @@ class PasswordControllerCore extends FrontController
         if (Tools::isSubmit('email')) {
             if (!($email = trim(Tools::getValue('email'))) || !Validate::isEmail($email)) {
                 $this->errors[] = Tools::displayError('Invalid email address.');
+            } elseif (LoginThrottle::isBlocked(LoginThrottle::CONTEXT_PASSWORD, $email)) {
+                $this->errors[] = Tools::displayError('Too many requests. Please try again later.');
             } else {
+                LoginThrottle::registerFailure(LoginThrottle::CONTEXT_PASSWORD, $email);
                 $customer = new Customer();
                 $customer->getByemail($email);
-                if (!Validate::isLoadedObject($customer)) {
-                    $this->errors[] = Tools::displayError('There is no account registered for this email address.');
-                } elseif (!$customer->active) {
-                    $this->errors[] = Tools::displayError('You cannot regenerate the password for this account.');
-                } elseif ((strtotime($customer->last_passwd_gen.'+'.($minTime = (int) Configuration::get('PS_PASSWD_TIME_FRONT')).' minutes') - time()) > 0) {
-                    $this->errors[] = sprintf(Tools::displayError('You can regenerate your password only every %d minute(s)'), (int) $minTime);
-                } else {
+                // The answer is the same whether an account exists for this address or not
+                if (Validate::isLoadedObject($customer)
+                    && $customer->active
+                    && (strtotime($customer->last_passwd_gen.'+'.(int) Configuration::get('PS_PASSWD_TIME_FRONT').' minutes') - time()) <= 0
+                ) {
                     $url = $this->context->link->getPageLink('password', true, null, 'token='.$customer->getPasswordResetToken().'&id_customer='.(int) $customer->id);
                     $mailParams = [
                         '{email}'     => $customer->email,
@@ -75,14 +76,15 @@ class PasswordControllerCore extends FrontController
                         '{firstname}' => $customer->firstname,
                         '{url}'       => $url,
                     ];
-                    if (Mail::Send($this->context->language->id, 'password_query', Mail::l('Password query confirmation'), $mailParams, $customer->email, $customer->firstname.' '.$customer->lastname)) {
-                        $this->context->smarty->assign([
-                            'confirmation' => 2,
-                            'customer_email' => $customer->email
-                        ]);
-                    } else {
+                    if (!Mail::Send($this->context->language->id, 'password_query', Mail::l('Password query confirmation'), $mailParams, $customer->email, $customer->firstname.' '.$customer->lastname)) {
                         $this->errors[] = Tools::displayError('An error occurred while sending the email.');
                     }
+                }
+                if (!$this->errors) {
+                    $this->context->smarty->assign([
+                        'confirmation' => 2,
+                        'customer_email' => $email
+                    ]);
                 }
             }
             if ($this->ajax) {
