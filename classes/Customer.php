@@ -84,6 +84,11 @@ class CustomerCore extends ObjectModel
         ],
     ];
 
+    /**
+     * Validity of a password reset link, in minutes
+     */
+    const PASSWORD_RESET_TOKEN_VALIDITY = 1440;
+
     const DEFAULT_MERGE_OPERATIONS = [
         'customer' => 'delete',
         'address' => 'update',
@@ -547,7 +552,7 @@ class CustomerCore extends ObjectModel
         $this->id_shop_group = ($this->id_shop_group) ? $this->id_shop_group : Context::getContext()->shop->id_shop_group;
         $this->id_lang = ($this->id_lang) ? $this->id_lang : Context::getContext()->language->id;
         $this->birthday = (empty($this->years) ? $this->birthday : (int) $this->years.'-'.(int) $this->months.'-'.(int) $this->days);
-        $this->secure_key = md5(uniqid(rand(), true));
+        $this->secure_key = bin2hex(random_bytes(16));
         $this->last_passwd_gen = date('Y-m-d H:i:s', strtotime('-'.Configuration::get('PS_PASSWD_TIME_FRONT').'minutes'));
 
         if ($this->newsletter && !Validate::isDate($this->newsletter_date_add)) {
@@ -1051,6 +1056,63 @@ class CustomerCore extends ObjectModel
     public function isGuest()
     {
         return (bool) $this->is_guest;
+    }
+
+    /**
+     * Returns a signed, expiring token that allows to set a new password.
+     *
+     * The token is bound to the current password hash, so it stops working
+     * as soon as the password has been changed.
+     *
+     * @param int|null $validity validity in minutes
+     *
+     * @return string
+     */
+    public function getPasswordResetToken($validity = null)
+    {
+        $validity = is_null($validity) ? static::PASSWORD_RESET_TOKEN_VALIDITY : (int) $validity;
+        $expires = time() + max(1, $validity) * 60;
+
+        return $expires.'-'.$this->computePasswordResetSignature($expires);
+    }
+
+    /**
+     * Checks a token created by getPasswordResetToken()
+     *
+     * @param string $token
+     *
+     * @return bool
+     */
+    public function isValidPasswordResetToken($token)
+    {
+        if (!$this->id || !is_string($token) || !preg_match('/^([0-9]+)-([0-9a-f]{64})$/', $token, $matches)) {
+            return false;
+        }
+        $expires = (int) $matches[1];
+        if ($expires < time()) {
+            return false;
+        }
+
+        return hash_equals($this->computePasswordResetSignature($expires), $matches[2]);
+    }
+
+    /**
+     * @param int $expires
+     *
+     * @return string
+     */
+    protected function computePasswordResetSignature($expires)
+    {
+        $payload = implode('|', [
+            'password_reset',
+            (int) $this->id,
+            (int) $expires,
+            (string) $this->email,
+            (string) $this->passwd,
+            (string) $this->last_passwd_gen,
+        ]);
+
+        return hash_hmac('sha256', $payload, _COOKIE_KEY_);
     }
 
     /**
