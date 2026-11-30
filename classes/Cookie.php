@@ -310,6 +310,20 @@ class CookieCore
     }
 
     /**
+     * Returns the SameSite attribute of the cookies.
+     *
+     * Lax by default, this can be changed by constant _TB_COOKIE_SAMESITE_
+     *
+     * @return string
+     */
+    protected static function getSameSite()
+    {
+        return defined('_TB_COOKIE_SAMESITE_')
+            ? (string) _TB_COOKIE_SAMESITE_
+            : 'Lax';
+    }
+
+    /**
      * Delete cookie
      *
      * @throws PrestaShopException
@@ -349,7 +363,14 @@ class CookieCore
             $time = 1;
         }
 
-        return setrawcookie($this->_name, $content, $time, $this->_path, $this->_domain, $this->_secure, true);
+        return setrawcookie($this->_name, $content, [
+            'expires'  => $time,
+            'path'     => $this->_path,
+            'domain'   => (string) $this->_domain,
+            'secure'   => $this->_secure,
+            'httponly' => true,
+            'samesite' => static::getSameSite(),
+        ]);
     }
 
     /**
