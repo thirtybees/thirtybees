@@ -130,6 +130,7 @@ class InstallControllerHttpProcess extends InstallControllerHttp
      */
     public function processGenerateSettingsFile()
     {
+        static::startInstallation();
         $success = $this->modelInstall->generateSettingsFile(
             $this->session->databaseServer,
             $this->session->databaseLogin,
@@ -323,6 +324,7 @@ class InstallControllerHttpProcess extends InstallControllerHttp
             $this->ajaxJsonAnswer(false, $this->modelInstall->getErrors());
         }
 
+        static::finishInstallation();
         $this->session->processValidated = array_merge($this->session->processValidated, ['installTheme' => true]);
         $this->ajaxJsonAnswer(true, $this->modelInstall->getErrors());
     }

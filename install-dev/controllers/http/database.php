@@ -182,7 +182,8 @@ class InstallControllerHttpDatabase extends InstallControllerHttp
                 $this->databaseServer = _DB_SERVER_;
                 $this->databaseName = _DB_NAME_;
                 $this->databaseLogin = _DB_USER_;
-                $this->databasePassword = _DB_PASSWD_;
+                // never send the password of an existing configuration to the browser
+                $this->databasePassword = '';
                 $this->databasePrefix = _DB_PREFIX_;
             } else {
                 $this->databaseServer = 'localhost';
