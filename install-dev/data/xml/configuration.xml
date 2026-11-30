@@ -622,6 +622,12 @@
     <configuration id="PS_PACK_STOCK_TYPE" name="PS_PACK_STOCK_TYPE">
       <value>0</value>
     </configuration>
+    <configuration id="TB_PACK_CALCULATE_WEIGHT" name="TB_PACK_CALCULATE_WEIGHT">
+      <value>1</value>
+    </configuration>
+    <configuration id="TB_PACK_CALCULATE_WHOLESALE_PRICE" name="TB_PACK_CALCULATE_WHOLESALE_PRICE">
+      <value>1</value>
+    </configuration>
     <configuration id="PS_LOG_MODULE_PERFS_MODULO" name="PS_LOG_MODULE_PERFS_MODULO">
       <value>0</value>
     </configuration>

@@ -62,20 +62,70 @@
 		</div>
 	</div>
 
+	{if !empty($isPack) && $packCalculateWeight}
+	<div class="form-group">
+		<label class="control-label col-lg-2 col-lg-offset-1">
+			<span class="label-tooltip" data-toggle="tooltip" title="{l s='Calculated: the weight is the sum of the item weights plus the packaging weight, and follows every change of an item. Manual: you enter the weight yourself.'}">
+				{l s='Pack weight'}
+			</span>
+		</label>
+		<div class="col-lg-9">
+			<span class="switch prestashop-switch fixed-width-lg">
+				<input type="radio" name="pack_weight_manual" id="pack_weight_manual_off" value="0" {if !$product->pack_weight_manual}checked="checked"{/if} />
+				<label for="pack_weight_manual_off">{l s='Calculated'}</label>
+				<input type="radio" name="pack_weight_manual" id="pack_weight_manual_on" value="1" {if $product->pack_weight_manual}checked="checked"{/if} />
+				<label for="pack_weight_manual_on">{l s='Manual'}</label>
+				<a class="slide-button btn"></a>
+			</span>
+		</div>
+	</div>
+
+	<div class="form-group">
+		<label class="control-label col-lg-2 col-lg-offset-1" for="packaging_weight">
+			<span class="label-tooltip" data-toggle="tooltip" title="{l s='Weight of the box or wrapping of this pack. It is added to the weight of the pack items.'}">
+				{l s='Packaging weight'}
+			</span>
+		</label>
+		<div class="col-lg-9">
+			<div class="input-group col-lg-3">
+				<span class="input-group-addon">{$ps_weight_unit}</span>
+				<input maxlength="14" id="packaging_weight" name="packaging_weight" type="text" value="{$product->packaging_weight}" onkeyup="if (isArrowKey(event)) return ;this.value = this.value.replace(/,/g, '.');" />
+			</div>
+		</div>
+	</div>
+	{/if}
+
 	<div class="form-group">
 		<label class="control-label col-lg-2 col-lg-offset-1" for="weight">{$bullet_common_field} {l s='Package weight'}</label>
 		<div class="col-lg-9">
 			<div class="input-group col-lg-3">
 				<span class="input-group-addon">{$ps_weight_unit}</span>
-				<input maxlength="14" id="weight" name="weight" type="text" value="{$product->weight}" onkeyup="if (isArrowKey(event)) return ;this.value = this.value.replace(/,/g, '.');" />
+				<input maxlength="14" id="weight" name="weight" type="text" value="{$product->weight}" onkeyup="if (isArrowKey(event)) return ;this.value = this.value.replace(/,/g, '.');" {if !empty($isPack) && $packCalculateWeight && !$product->pack_weight_manual}readonly="readonly"{/if} />
 			</div>
+			{if !empty($isPack) && $packCalculateWeight}
+			<p class="help-block pack-weight-calculated" {if $product->pack_weight_manual}style="display:none"{/if}>
+				{l s='Calculated from the pack items plus the packaging weight. Saved when the product is saved.'}
+			</p>
+			{/if}
 			{if isset($packWeight)}
-			<p class="help-block">
+			<p class="help-block pack-weight-manual" {if !empty($isPack) && $packCalculateWeight && !$product->pack_weight_manual}style="display:none"{/if}>
 				{l s='Calculated weight of pack items is [1]%1$s %2$s[/1]' sprintf=[$packWeight, $ps_weight_unit] tags=['<a class="copy-weight" href="#">']}
 			</p>
 			{/if}
 		</div>
 	</div>
+	{if !empty($isPack) && $packCalculateWeight}
+	<script type="text/javascript">
+		$(function () {
+			$('input[name="pack_weight_manual"]').on('change', function () {
+				var manual = $('#pack_weight_manual_on').is(':checked');
+				$('#weight').prop('readonly', !manual);
+				$('.pack-weight-calculated').toggle(!manual);
+				$('.pack-weight-manual').toggle(manual);
+			});
+		});
+	</script>
+	{/if}
 
 	<div class="form-group">
 		<div class="col-lg-1"><span class="pull-right">{include file="controllers/products/multishop/checkbox.tpl" field="additional_shipping_cost" type="default"}</span></div>

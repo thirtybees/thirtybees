@@ -1776,6 +1776,9 @@ class AdminProductsControllerCore extends AdminController
         $_POST['height'] = Tools::getNumberValue('height');
         $_POST['depth'] = Tools::getNumberValue('depth');
         $_POST['weight'] = Tools::getNumberValue('weight');
+        if (Tools::getIsset('packaging_weight')) {
+            $object->packaging_weight = Tools::getNumberValue('packaging_weight');
+        }
 
         if (Tools::getIsset('unit_price') != null) {
             $object->unit_price = Tools::getNumberValue('unit_price');
@@ -4058,6 +4061,10 @@ class AdminProductsControllerCore extends AdminController
                     'itemsPriceSum' => $pack->getPrice($withTax),
                 ];
             }
+            $data->assign([
+                'isPack'                      => (bool)$packs,
+                'packCalculateWholesalePrice' => Pack::calculatesWholesalePrice(),
+            ]);
 
             $data->assign(
                 [
@@ -4937,6 +4944,10 @@ class AdminProductsControllerCore extends AdminController
         if ($pack) {
             $data->assign('packWeight', sprintf("%.2f", $pack->getWeight()));
         }
+        $data->assign([
+            'isPack'              => (bool)Pack::getPacks($productId),
+            'packCalculateWeight' => Pack::calculatesWeight(),
+        ]);
         $this->tpl_form_vars['custom_form'] = $data->fetch();
     }
 

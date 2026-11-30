@@ -171,6 +171,9 @@ class PackCore
         $cacheKey = 'Pack_' . $this->productId;
         Cache::clean($cacheKey);
         Db::getInstance()->update('product', ['cache_is_pack' => 1], 'id_product = ' . $this->productId);
+        if ($res) {
+            static::refreshCalculatedValues($this->productId);
+        }
         return $res;
     }
 
@@ -272,6 +275,277 @@ class PackCore
             $weight += $item->getUnitWeight() * $item->getQuantity();
         }
         return $weight;
+    }
+
+    /**
+     * Returns true when pack weights are calculated from their items (Preferences > Products)
+     *
+     * @return bool
+     *
+     * @throws PrestaShopException
+     */
+    public static function calculatesWeight(): bool
+    {
+        return (bool)Configuration::getGlobalValue(Configuration::PACK_CALCULATE_WEIGHT);
+    }
+
+    /**
+     * Returns true when pack wholesale prices are calculated from their items (Preferences > Products)
+     *
+     * @return bool
+     *
+     * @throws PrestaShopException
+     */
+    public static function calculatesWholesalePrice(): bool
+    {
+        return (bool)Configuration::getGlobalValue(Configuration::PACK_CALCULATE_WHOLESALE_PRICE);
+    }
+
+    /**
+     * Recalculates the stored weight and wholesale price of product $productId when it is a pack,
+     * and of every pack that contains product $productId.
+     *
+     * Call this after the weight, wholesale price or pack content of a product changed.
+     *
+     * @param int $productId
+     *
+     * @return void
+     *
+     * @throws PrestaShopException
+     */
+    public static function refreshCalculatedValues(int $productId)
+    {
+        if (! $productId || (! static::calculatesWeight() && ! static::calculatesWholesalePrice())) {
+            return;
+        }
+        $packProductIds = [];
+        if (static::getPacks($productId)) {
+            $packProductIds[$productId] = $productId;
+        }
+        foreach (static::getPacksContaining($productId, static::ANY_COMBINATION) as $pack) {
+            $packProductIds[$pack->getProductId()] = $pack->getProductId();
+        }
+        foreach ($packProductIds as $packProductId) {
+            static::updateCalculatedValues($packProductId);
+        }
+    }
+
+    /**
+     * Recalculates the stored weight and wholesale price of every pack in the shop
+     *
+     * @return int number of pack products that were recalculated
+     *
+     * @throws PrestaShopException
+     */
+    public static function updateAllCalculatedValues(): int
+    {
+        $rows = Db::readOnly()->getArray(
+            (new DbQuery())
+                ->select('DISTINCT id_product_pack')
+                ->from('pack')
+        );
+        foreach ($rows as $row) {
+            static::updateCalculatedValues((int)$row['id_product_pack']);
+        }
+        return count($rows);
+    }
+
+    /**
+     * Writes the calculated weight and wholesale price of pack product $productId to the database.
+     *
+     * Weight: sum of item weights plus the packaging weight of the pack. Stored in product.weight for
+     * the product level pack, and as weight impact on every combination of the pack product.
+     * Wholesale price: sum of item wholesale prices, per shop. Stored in product_shop (and product for
+     * the default shop), and in product_attribute(_shop) for every combination of the pack product.
+     *
+     * Values are skipped when the feature is turned off in the preferences, or when the pack is set
+     * to manual for that value.
+     *
+     * @param int $productId
+     *
+     * @return void
+     *
+     * @throws PrestaShopException
+     */
+    public static function updateCalculatedValues(int $productId)
+    {
+        $packs = static::getPacks($productId);
+        if (! $packs) {
+            return;
+        }
+        $product = Db::getInstance()->getRow(
+            (new DbQuery())
+                ->select('id_shop_default, weight, packaging_weight, pack_weight_manual, pack_wholesale_price_manual')
+                ->from('product')
+                ->where('id_product = ' . $productId)
+        );
+        if (! $product) {
+            throw new PrestaShopException(sprintf('Pack product %d not found', $productId));
+        }
+        $updateWeight = static::calculatesWeight() && ! $product['pack_weight_manual'];
+        $updateWholesalePrice = static::calculatesWholesalePrice() && ! $product['pack_wholesale_price_manual'];
+        if (! $updateWeight && ! $updateWholesalePrice) {
+            return;
+        }
+
+        $conn = Db::getInstance();
+        $defaultShopId = (int)$product['id_shop_default'];
+        $packagingWeight = (float)$product['packaging_weight'];
+        $shopIds = array_map('intval', array_column($conn->getArray(
+            (new DbQuery())
+                ->select('id_shop')
+                ->from('product_shop')
+                ->where('id_product = ' . $productId)
+        ), 'id_shop'));
+
+        // Product level values. A pack made of combinations only has no product level pack;
+        // its product weight stays as entered and serves as base for the combination impacts.
+        $productWeight = (float)$product['weight'];
+        if (isset($packs[static::PRODUCT_LEVEL_PACK])) {
+            $pack = $packs[static::PRODUCT_LEVEL_PACK];
+            if ($updateWeight) {
+                $productWeight = round($pack->getResolvedWeight(static::PRODUCT_LEVEL_PACK) + $packagingWeight, 6);
+                static::checkWrite($conn->update('product', ['weight' => $productWeight], 'id_product = ' . $productId));
+            }
+            if ($updateWholesalePrice) {
+                foreach ($shopIds as $shopId) {
+                    $price = round($pack->getResolvedWholesalePrice(static::PRODUCT_LEVEL_PACK, $shopId), 6);
+                    static::checkWrite($conn->update('product_shop', ['wholesale_price' => $price], 'id_product = ' . $productId . ' AND id_shop = ' . $shopId));
+                    if ($shopId === $defaultShopId) {
+                        static::checkWrite($conn->update('product', ['wholesale_price' => $price], 'id_product = ' . $productId));
+                    }
+                }
+            }
+        }
+
+        // Combination values. A combination without its own pack uses the product level pack,
+        // whose virtual items resolve to the item combination matching this combination.
+        $combinationIds = array_map('intval', array_column($conn->getArray(
+            (new DbQuery())
+                ->select('id_product_attribute')
+                ->from('product_attribute')
+                ->where('id_product = ' . $productId)
+        ), 'id_product_attribute'));
+        foreach ($combinationIds as $combinationId) {
+            $pack = static::getPack($productId, $combinationId);
+            if (! $pack) {
+                continue;
+            }
+            $where = 'id_product_attribute = ' . $combinationId;
+            if ($updateWeight) {
+                $impact = round($pack->getResolvedWeight($combinationId) + $packagingWeight - $productWeight, 6);
+                static::checkWrite($conn->update('product_attribute', ['weight' => $impact], $where));
+                static::checkWrite($conn->update('product_attribute_shop', ['weight' => $impact], $where));
+            }
+            if ($updateWholesalePrice) {
+                foreach ($shopIds as $shopId) {
+                    $price = round($pack->getResolvedWholesalePrice($combinationId, $shopId), 6);
+                    static::checkWrite($conn->update('product_attribute_shop', ['wholesale_price' => $price], $where . ' AND id_shop = ' . $shopId));
+                    if ($shopId === $defaultShopId) {
+                        static::checkWrite($conn->update('product_attribute', ['wholesale_price' => $price], $where));
+                    }
+                }
+            }
+        }
+    }
+
+    /**
+     * Returns the weight of all pack items for pack combination $packCombinationId, with virtual
+     * items resolved to the item combination that matches the pack combination.
+     *
+     * @param int $packCombinationId
+     *
+     * @return float
+     *
+     * @throws PrestaShopException
+     */
+    public function getResolvedWeight(int $packCombinationId): float
+    {
+        $conn = Db::readOnly();
+        $weight = 0.0;
+        foreach ($this->getPackItems() as $item) {
+            $itemCombinationId = static::resolveItemCombinationId($item, $packCombinationId);
+            $sql = (new DbQuery())
+                ->select('p.weight' . ($itemCombinationId ? ' + IFNULL(pa.weight, 0)' : '') . ' AS weight')
+                ->from('product', 'p')
+                ->where('p.id_product = ' . $item->getProductId());
+            if ($itemCombinationId) {
+                $sql->leftJoin('product_attribute', 'pa', 'pa.id_product = p.id_product AND pa.id_product_attribute = ' . $itemCombinationId);
+            }
+            $weight += (float)$conn->getValue($sql) * $item->getQuantity();
+        }
+        return $weight;
+    }
+
+    /**
+     * Returns the wholesale price of all pack items in shop $shopId for pack combination
+     * $packCombinationId. An item combination without its own wholesale price uses the price
+     * of its product, the same rule core uses for order details.
+     *
+     * @param int $packCombinationId
+     * @param int $shopId
+     *
+     * @return float
+     *
+     * @throws PrestaShopException
+     */
+    public function getResolvedWholesalePrice(int $packCombinationId, int $shopId): float
+    {
+        $conn = Db::readOnly();
+        $price = 0.0;
+        foreach ($this->getPackItems() as $item) {
+            $itemCombinationId = static::resolveItemCombinationId($item, $packCombinationId);
+            $productPrice = 'IFNULL(ps.wholesale_price, p.wholesale_price)';
+            $sql = (new DbQuery())
+                ->from('product', 'p')
+                ->leftJoin('product_shop', 'ps', 'ps.id_product = p.id_product AND ps.id_shop = ' . $shopId)
+                ->where('p.id_product = ' . $item->getProductId());
+            if ($itemCombinationId) {
+                $sql->leftJoin('product_attribute', 'pa', 'pa.id_product = p.id_product AND pa.id_product_attribute = ' . $itemCombinationId);
+                $sql->leftJoin('product_attribute_shop', 'pas', 'pas.id_product_attribute = pa.id_product_attribute AND pas.id_shop = ' . $shopId);
+                $sql->select('IF(IFNULL(pas.wholesale_price, IFNULL(pa.wholesale_price, 0)) > 0, IFNULL(pas.wholesale_price, pa.wholesale_price), ' . $productPrice . ') AS price');
+            } else {
+                $sql->select($productPrice . ' AS price');
+            }
+            $price += (float)$conn->getValue($sql) * $item->getQuantity();
+        }
+        return $price;
+    }
+
+    /**
+     * Returns the item combination id to use for pack combination $packCombinationId,
+     * or 0 when the item is used at product level.
+     *
+     * @param PackItem $item
+     * @param int $packCombinationId
+     *
+     * @return int
+     *
+     * @throws PrestaShopException
+     */
+    protected static function resolveItemCombinationId(PackItem $item, int $packCombinationId): int
+    {
+        if ($item->getCombinationId() !== static::VIRTUAL_PRODUCT_ATTRIBUTE) {
+            return $item->getCombinationId();
+        }
+        if ($packCombinationId === static::PRODUCT_LEVEL_PACK) {
+            return 0;
+        }
+        return (int)$item->resolveCombinationId($packCombinationId);
+    }
+
+    /**
+     * @param bool $result result of a database write
+     *
+     * @return void
+     *
+     * @throws PrestaShopException
+     */
+    protected static function checkWrite($result)
+    {
+        if (! $result) {
+            throw new PrestaShopException('Failed to store calculated pack values: ' . Db::getInstance()->getMsgError());
+        }
     }
 
 

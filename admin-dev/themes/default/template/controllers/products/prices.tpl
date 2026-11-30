@@ -133,9 +133,15 @@ $(document).ready(function () {
                     value="{displayPriceValue price=$product->wholesale_price}"
                     onkeyup="if (isArrowKey(event)) return;
                              this.value = this.value.replace(/,/g, '.');"
+                    {if !empty($isPack) && $packCalculateWholesalePrice && !$product->pack_wholesale_price_manual}readonly="readonly"{/if}
                 />
 			</div>
 		</div>
+		{if !empty($isPack) && $packCalculateWholesalePrice}
+			<p class="col-lg-9 col-lg-offset-3 help-block pack-wholesale-calculated" {if $product->pack_wholesale_price_manual}style="display:none"{/if}>
+				{l s='Calculated from the wholesale prices of the pack items. Saved when the product is saved.'}
+			</p>
+		{/if}
 		{if isset($packInfo)}
 			<p class="col-lg-9 col-lg-offset-3 help-block">
 				{l s='The sum of wholesale prices of the products in the pack is'}
@@ -143,6 +149,33 @@ $(document).ready(function () {
 			</p>
 		{/if}
 	</div>
+	{if !empty($isPack) && $packCalculateWholesalePrice}
+	<div class="form-group">
+		<label class="control-label col-lg-2 col-lg-offset-1">
+			<span class="label-tooltip" data-toggle="tooltip" title="{l s='Calculated: the wholesale price is the sum of the wholesale prices of the pack items, and follows every change of an item. Manual: you enter the wholesale price yourself.'}">
+				{l s='Pack wholesale price'}
+			</span>
+		</label>
+		<div class="col-lg-9">
+			<span class="switch prestashop-switch fixed-width-lg">
+				<input type="radio" name="pack_wholesale_price_manual" id="pack_wholesale_price_manual_off" value="0" {if !$product->pack_wholesale_price_manual}checked="checked"{/if} />
+				<label for="pack_wholesale_price_manual_off">{l s='Calculated'}</label>
+				<input type="radio" name="pack_wholesale_price_manual" id="pack_wholesale_price_manual_on" value="1" {if $product->pack_wholesale_price_manual}checked="checked"{/if} />
+				<label for="pack_wholesale_price_manual_on">{l s='Manual'}</label>
+				<a class="slide-button btn"></a>
+			</span>
+		</div>
+	</div>
+	<script type="text/javascript">
+		$(function () {
+			$('input[name="pack_wholesale_price_manual"]').on('change', function () {
+				var manual = $('#pack_wholesale_price_manual_on').is(':checked');
+				$('#wholesale_price').prop('readonly', !manual);
+				$('.pack-wholesale-calculated').toggle(!manual);
+			});
+		});
+	</script>
+	{/if}
 	<div class="form-group">
 		<div class="col-lg-1"><span class="pull-right">{include file="controllers/products/multishop/checkbox.tpl" field="price" type="price"}</span></div>
 		<label class="control-label col-lg-2" for="priceTE">

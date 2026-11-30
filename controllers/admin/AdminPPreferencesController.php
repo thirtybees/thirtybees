@@ -302,7 +302,70 @@ class AdminPPreferencesControllerCore extends AdminController
                 'bottom' => '<script type="text/javascript">stockManagementActivationAuthorization();advancedStockManagementActivationAuthorization();</script>',
                 'submit' => ['title' => $this->l('Save')],
             ],
+            'packs'               => [
+                'title'  => $this->l('Packs'),
+                'fields' => [
+                    Configuration::PACK_CALCULATE_WEIGHT => [
+                        'title'      => $this->l('Calculate pack weight from its items'),
+                        'hint'       => $this->l('When active, the weight of a pack is the sum of the weights of its items plus the packaging weight of the pack, and is updated whenever an item changes. A pack can still be set to a manual weight on its Shipping tab.'),
+                        'validation' => 'isBool',
+                        'cast'       => 'intval',
+                        'required'   => false,
+                        'type'       => 'bool',
+                        'visibility' => Shop::CONTEXT_ALL,
+                    ],
+                    Configuration::PACK_CALCULATE_WHOLESALE_PRICE => [
+                        'title'      => $this->l('Calculate pack wholesale price from its items'),
+                        'hint'       => $this->l('When active, the wholesale price of a pack is the sum of the wholesale prices of its items, and is updated whenever an item changes. A pack can still be set to a manual wholesale price on its Prices tab.'),
+                        'validation' => 'isBool',
+                        'cast'       => 'intval',
+                        'required'   => false,
+                        'type'       => 'bool',
+                        'visibility' => Shop::CONTEXT_ALL,
+                    ],
+                ],
+                'submit'  => ['title' => $this->l('Save')],
+                'buttons' => [
+                    [
+                        'title' => $this->l('Recalculate all packs now'),
+                        'name'  => 'submitRecalculatePacks',
+                        'type'  => 'submit',
+                        'class' => 'btn btn-default pull-right',
+                        'icon'  => 'process-icon-refresh',
+                    ],
+                ],
+            ],
         ];
+    }
+
+    /**
+     * Recalculates all packs on request, and after one of the pack calculations was turned on
+     *
+     * @return void
+     *
+     * @throws PrestaShopException
+     */
+    public function postProcess()
+    {
+        if (Tools::isSubmit('submitRecalculatePacks')) {
+            if (! $this->hasEditPermission()) {
+                $this->errors[] = Tools::displayError('You do not have permission to edit this.');
+                return;
+            }
+            $count = Pack::updateAllCalculatedValues();
+            $this->confirmations[] = sprintf($this->l('%d packs were recalculated.'), $count);
+            return;
+        }
+
+        $weightWasOn = Pack::calculatesWeight();
+        $priceWasOn = Pack::calculatesWholesalePrice();
+        parent::postProcess();
+        if (! $this->errors
+            && ((! $weightWasOn && Pack::calculatesWeight()) || (! $priceWasOn && Pack::calculatesWholesalePrice()))
+        ) {
+            $count = Pack::updateAllCalculatedValues();
+            $this->confirmations[] = sprintf($this->l('%d packs were recalculated.'), $count);
+        }
     }
 
     /**

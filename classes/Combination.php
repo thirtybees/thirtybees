@@ -366,6 +366,7 @@ class CombinationCore extends ObjectModel
         SpecificPriceRule::applyAllRules([(int) $this->id_product]);
 
         Product::updateDefaultAttribute($this->id_product);
+        Pack::refreshCalculatedValues((int) $this->id_product);
 
         return true;
     }
@@ -388,6 +389,9 @@ class CombinationCore extends ObjectModel
 
         $return = parent::update($nullValues);
         Product::updateDefaultAttribute($this->id_product);
+        if ($return) {
+            Pack::refreshCalculatedValues((int) $this->id_product);
+        }
 
         return $return;
     }

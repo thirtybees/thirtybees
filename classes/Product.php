@@ -473,6 +473,21 @@ class ProductCore extends ObjectModel implements InitializationCallback
     public $pack_dynamic = 0;
 
     /**
+     * @var float Weight of the box or wrapping, added on top of the calculated weight of the pack items
+     */
+    public $packaging_weight = 0;
+
+    /**
+     * @var bool When true, the weight of this pack is entered by hand instead of calculated from its items
+     */
+    public $pack_weight_manual = false;
+
+    /**
+     * @var bool When true, the wholesale price of this pack is entered by hand instead of calculated from its items
+     */
+    public $pack_wholesale_price_manual = false;
+
+    /**
      * @var int|null
      * @deprecated
      */
@@ -584,7 +599,10 @@ class ProductCore extends ObjectModel implements InitializationCallback
             'pack_stock_type'           => ['type' => self::TYPE_INT, 'shop' => true, 'validate' => 'isUnsignedInt', 'dbDefault' => '3'],
             'pack_type'                 => ['type' => self::TYPE_INT, 'validate' => 'isUnsignedId', 'dbDefault' => '0'],
             'pack_dynamic'              => ['type' => self::TYPE_BOOL, 'shop' => true, 'validate' => 'isUnsignedInt', 'dbDefault' => '0'],
-            'hs_code'                   => ['type' => self::TYPE_STRING, 'validate' => 'isHsCode', 'size' => 12, 'default' => ''],
+            'packaging_weight'          => ['type' => self::TYPE_FLOAT, 'validate' => 'isUnsignedFloat', 'dbDefault' => '0.000000'],
+            'pack_weight_manual'        => ['type' => self::TYPE_BOOL, 'validate' => 'isBool', 'dbDefault' => '0'],
+            'pack_wholesale_price_manual' => ['type' => self::TYPE_BOOL, 'validate' => 'isBool', 'dbDefault' => '0'],
+            'hs_code'                   =>['type' => self::TYPE_STRING, 'validate' => 'isHsCode', 'size' => 12, 'default' => ''],
             'country_of_origin'         => ['type' => self::TYPE_INT, 'validate' => 'isUnsignedId', 'dbNullable' => false, 'dbDefault' => '0'],
             'age_verification'          => ['type' => self::TYPE_BOOL, 'validate' => 'isBool', 'dbType' => 'tinyint(1)', 'dbDefault' => '0'],
             'dangerous_goods'           => ['type' => self::TYPE_BOOL,   'validate' => 'isBool', 'dbType' => 'tinyint(1)', 'dbDefault' => '0'],
@@ -5355,6 +5373,9 @@ class ProductCore extends ObjectModel implements InitializationCallback
 
         $this->setGroupReduction();
         $this->setIsPack();
+        if ($return) {
+            Pack::refreshCalculatedValues((int)$this->id);
+        }
 
         // Sync stock Reference, EAN13 and UPC
         if (Configuration::get('PS_ADVANCED_STOCK_MANAGEMENT') && StockAvailable::dependsOnStock($this->id, Context::getContext()->shop->id)) {
