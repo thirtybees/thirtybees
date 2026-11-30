@@ -2504,7 +2504,7 @@ class AdminOrdersControllerCore extends AdminController
                 $orderCarrier->id_order = (int) $order->id;
                 $orderCarrier->id_carrier = (int) $order->id_carrier;
                 $orderCarrier->id_order_invoice = (int) $orderInvoice->id;
-                $orderCarrier->weight = (float) $cart->getTotalWeight();
+                $orderCarrier->weight = $cart->getShippingWeight($carrier);
                 $orderCarrier->shipping_cost_tax_excl = (float) $orderInvoice->total_shipping_tax_excl;
                 $orderCarrier->shipping_cost_tax_incl = (float) $orderInvoice->total_shipping_tax_incl;
                 $orderCarrier->add();
@@ -3441,6 +3441,19 @@ class AdminOrdersControllerCore extends AdminController
             $orderCarrier = new OrderCarrier($idOrderCarrier);
             if (Validate::isLoadedObject($orderCarrier)) {
                 $weight = (float)$order->getTotalWeight();
+                $carrier = new Carrier((int)$orderCarrier->id_carrier);
+                if ((int)$carrier->volumetric_divisor > 0) {
+                    // Keep the weight the carrier charges for
+                    $lines = [];
+                    foreach ($order->getProductsDetail() as $detail) {
+                        $lines[] = [
+                            'id_product'           => (int)$detail['product_id'],
+                            'id_product_attribute' => (int)$detail['product_attribute_id'],
+                            'quantity'             => (float)$detail['product_quantity'],
+                        ];
+                    }
+                    $weight = max($weight, $carrier->getVolumetricWeight($lines, (int)$order->id_shop));
+                }
                 if ((float)$orderCarrier->weight != $weight) {
                     $orderCarrier->weight = $weight;
                     return $orderCarrier->update();

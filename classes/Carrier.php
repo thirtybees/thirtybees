@@ -124,6 +124,8 @@ class CarrierCore extends ObjectModel implements InitializationCallback
     public $min_weight;
     /** @var float maximum package weight managed by the transporter */
     public $max_weight;
+    /** @var int volumetric weight divisor (length x width x height in cm / divisor = kg), 0 = real weight only */
+    public $volumetric_divisor = 0;
     /** @var int grade of the shipping delay (0 for longest, 9 for shortest) */
     public $grade;
     /** @var bool prices_with_tax indicates if the shipping prices associated with carrier are with or without tax */
@@ -165,6 +167,7 @@ class CarrierCore extends ObjectModel implements InitializationCallback
             'max_total_tax'        => ['type' => self::TYPE_BOOL, 'validate' => 'isBool', 'dbType' => 'tinyint(1)', 'dbDefault' => '0'],
             'min_weight'           => ['type' => self::TYPE_FLOAT, 'validate' => 'isFloat', 'dbDefault' => '0.000000', 'dbNullable' => true],
             'max_weight'           => ['type' => self::TYPE_FLOAT, 'validate' => 'isFloat', 'dbDefault' => '0.000000', 'dbNullable' => true],
+            'volumetric_divisor'   => ['type' => self::TYPE_INT, 'validate' => 'isUnsignedInt', 'dbDefault' => '0'],
             'grade'                => ['type' => self::TYPE_INT, 'validate' => 'isUnsignedInt', 'dbType' => 'int(10)', 'size' => 1, 'dbDefault' => '0', 'dbNullable' => true],
             'prices_with_tax'      => ['type' => self::TYPE_BOOL, 'validate' => 'isBool', 'dbType' => 'tinyint(1)', 'dbDefault' => '0'],
 
@@ -737,17 +740,32 @@ class CarrierCore extends ObjectModel implements InitializationCallback
                 unset($carrierList[$key]);
             }
 
-            if ($carrier->min_weight > 0 && $cartWeight < $carrier->min_weight) {
+            // Carriers with a volumetric divisor charge the higher of the real and the volumetric weight
+            $carrierCartWeight = $cartWeight;
+            $carrierProductWeight = $productWeight;
+            if ((int) $carrier->volumetric_divisor > 0) {
+                $carrierCartWeight = max($cartWeight, $cart->getVolumetricWeight($carrier));
+                $carrierProductWeight = max(
+                    $productWeight,
+                    $carrier->getVolumetricUnitWeight(
+                        $product->getWidth($combinationId),
+                        $product->getHeight($combinationId),
+                        $product->getDepth($combinationId)
+                    )
+                );
+            }
+
+            if ($carrier->min_weight > 0 && $carrierCartWeight < $carrier->min_weight) {
                 $error[$carrier->id] = static::SHIPPING_WEIGHT_EXCEPTION;
                 unset($carrierList[$key]);
             }
 
-            if ($carrier->max_weight > 0 && $cartWeight > $carrier->max_weight) {
+            if ($carrier->max_weight > 0 && $carrierCartWeight > $carrier->max_weight) {
                 $error[$carrier->id] = static::SHIPPING_WEIGHT_EXCEPTION;
                 unset($carrierList[$key]);
             }
 
-            if ($carrier->max_weight > 0 && $productWeight > $carrier->max_weight) {
+            if ($carrier->max_weight > 0 && $carrierProductWeight > $carrier->max_weight) {
                 $error[$carrier->id] = static::SHIPPING_WEIGHT_EXCEPTION;
                 unset($carrierList[$key]);
             }
@@ -839,7 +857,7 @@ class CarrierCore extends ObjectModel implements InitializationCallback
 
                     // Get only carriers that have a range compatible with cart
                     if ($shippingMethod === static::SHIPPING_METHOD_WEIGHT
-                        && (!static::checkDeliveryPriceByWeight($row['id_carrier'], $cart->getTotalWeight(), $idZone))
+                        && (!static::checkDeliveryPriceByWeight($row['id_carrier'], $cart->getShippingWeight($carrier), $idZone))
                     ) {
                         $error[$carrier->id] = static::SHIPPING_WEIGHT_EXCEPTION;
                         unset($result[$k]);
@@ -1387,6 +1405,128 @@ class CarrierCore extends ObjectModel implements InitializationCallback
         }
 
         return static::$price_by_weight[$cacheKey];
+    }
+
+    /**
+     * Returns the volumetric weight of one item for this carrier
+     *
+     * Dimensions are in the shop dimension unit (PS_DIMENSION_UNIT: mm, cm or m,
+     * anything else is treated as cm). The result is in the shop weight unit
+     * (PS_WEIGHT_UNIT: g or kg, anything else is treated as kg).
+     *
+     * @param float $width
+     * @param float $height
+     * @param float $depth
+     *
+     * @return float Volumetric weight, 0 when this carrier has no volumetric divisor or a dimension is missing
+     *
+     * @throws PrestaShopException
+     */
+    public function getVolumetricUnitWeight(float $width, float $height, float $depth): float
+    {
+        $divisor = (int) $this->volumetric_divisor;
+        if ($divisor <= 0 || $width <= 0 || $height <= 0 || $depth <= 0) {
+            return 0.0;
+        }
+
+        switch (strtolower(trim((string) Configuration::get('PS_DIMENSION_UNIT')))) {
+            case 'mm':
+                $toCentimeters = 0.1;
+                break;
+            case 'm':
+                $toCentimeters = 100.0;
+                break;
+            default:
+                $toCentimeters = 1.0;
+        }
+
+        // cm3 / divisor = kg
+        $kilograms = ($width * $toCentimeters) * ($height * $toCentimeters) * ($depth * $toCentimeters) / $divisor;
+
+        if (strtolower(trim((string) Configuration::get('PS_WEIGHT_UNIT'))) === 'g') {
+            return $kilograms * 1000.0;
+        }
+
+        return $kilograms;
+    }
+
+    /**
+     * Returns the total volumetric weight of product lines for this carrier
+     *
+     * Dimensions are read from the product, plus the combination impact, the
+     * same way Product::getWidth() and friends do. Virtual products and
+     * products with a missing dimension contribute nothing.
+     *
+     * @param array $lines List of ['id_product' => int, 'id_product_attribute' => int, 'quantity' => int|float]
+     * @param int $idShop Shop to read the combination dimension impacts for
+     *
+     * @return float Total volumetric weight in the shop weight unit, 0 when this carrier has no volumetric divisor
+     *
+     * @throws PrestaShopException
+     */
+    public function getVolumetricWeight(array $lines, int $idShop): float
+    {
+        if ((int) $this->volumetric_divisor <= 0 || !$lines) {
+            return 0.0;
+        }
+
+        $productIds = [];
+        $combinationIds = [];
+        foreach ($lines as $line) {
+            $productIds[(int) $line['id_product']] = (int) $line['id_product'];
+            if (!empty($line['id_product_attribute'])) {
+                $combinationIds[(int) $line['id_product_attribute']] = (int) $line['id_product_attribute'];
+            }
+        }
+
+        $connection = Db::readOnly();
+        $products = [];
+        $rows = $connection->getArray(
+            (new DbQuery())
+                ->select('p.`id_product`, p.`width`, p.`height`, p.`depth`, p.`is_virtual`')
+                ->from('product', 'p')
+                ->where('p.`id_product` IN ('.implode(',', $productIds).')')
+        );
+        foreach ($rows as $row) {
+            $products[(int) $row['id_product']] = $row;
+        }
+
+        $combinations = [];
+        if ($combinationIds) {
+            $rows = $connection->getArray(
+                (new DbQuery())
+                    ->select('pa.`id_product_attribute`')
+                    ->select('IFNULL(pas.`width`, pa.`width`) AS `width`')
+                    ->select('IFNULL(pas.`height`, pa.`height`) AS `height`')
+                    ->select('IFNULL(pas.`depth`, pa.`depth`) AS `depth`')
+                    ->from('product_attribute', 'pa')
+                    ->leftJoin('product_attribute_shop', 'pas', 'pas.`id_product_attribute` = pa.`id_product_attribute` AND pas.`id_shop` = '.(int) $idShop)
+                    ->where('pa.`id_product_attribute` IN ('.implode(',', $combinationIds).')')
+            );
+            foreach ($rows as $row) {
+                $combinations[(int) $row['id_product_attribute']] = $row;
+            }
+        }
+
+        $totalWeight = 0.0;
+        foreach ($lines as $line) {
+            $idProduct = (int) $line['id_product'];
+            if (!isset($products[$idProduct]) || $products[$idProduct]['is_virtual']) {
+                continue;
+            }
+            $width = (float) $products[$idProduct]['width'];
+            $height = (float) $products[$idProduct]['height'];
+            $depth = (float) $products[$idProduct]['depth'];
+            $idCombination = (int) ($line['id_product_attribute'] ?? 0);
+            if ($idCombination && isset($combinations[$idCombination])) {
+                $width += (float) $combinations[$idCombination]['width'];
+                $height += (float) $combinations[$idCombination]['height'];
+                $depth += (float) $combinations[$idCombination]['depth'];
+            }
+            $totalWeight += $this->getVolumetricUnitWeight($width, $height, $depth) * (float) $line['quantity'];
+        }
+
+        return round($totalWeight, 6);
     }
 
     /**

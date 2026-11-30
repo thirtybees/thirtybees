@@ -646,6 +646,13 @@ class AdminCarrierWizardControllerCore extends AdminController
                         'hint'     => $this->l('Maximum weight managed by this carrier. Set the value to "0", or leave this field blank to ignore.'),
                     ],
                     [
+                        'type'     => 'text',
+                        'label'    => $this->l('Volumetric weight divisor'),
+                        'name'     => 'volumetric_divisor',
+                        'required' => false,
+                        'hint'     => $this->l('Leave 0 to use the real weight only. When set, shipping uses the higher of the real weight and length x width x height / divisor (dimensions in cm, weight in kg; 5000 is common for parcel carriers).').' '.$this->l('The value must be an integer.'),
+                    ],
+                    [
                         'type'     => 'price',
                         'cast'     => 'priceval',
                         'label'    => $this->l('Minimum order value'),
@@ -712,6 +719,7 @@ class AdminCarrierWizardControllerCore extends AdminController
             'max_total_tax'  => $this->getFieldValue($carrier, 'max_total_tax'),
             'min_weight'     => $this->getFieldValue($carrier, 'min_weight'),
             'max_weight'     => $this->getFieldValue($carrier, 'max_weight'),
+            'volumetric_divisor' => $this->getFieldValue($carrier, 'volumetric_divisor'),
             'group'          => $this->getFieldValue($carrier, 'group'),
         ];
     }
@@ -1226,7 +1234,7 @@ class AdminCarrierWizardControllerCore extends AdminController
         $stepFields = [
             1 => ['display_name', 'delay', 'grade', 'url'],
             2 => ['is_free', 'id_tax_rules_group', 'shipping_handling', 'shipping_method', 'range_behavior'],
-            3 => ['range_behavior', 'max_height', 'max_width', 'max_depth', 'min_total', 'max_total', 'min_weight', 'max_weight', 'max_total_tax', 'min_total_tax'],
+            3 => ['range_behavior', 'max_height', 'max_width', 'max_depth', 'min_total', 'max_total', 'min_weight', 'max_weight', 'volumetric_divisor', 'max_total_tax', 'min_total_tax'],
             4 => [],
         ];
         if (Shop::isFeatureActive()) {
