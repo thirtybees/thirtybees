@@ -4053,6 +4053,21 @@ class AdminControllerCore extends Controller implements DatasetQuery
     }
 
     /**
+     * Returns HTTP security headers sent with every response of this controller
+     *
+     * The back office may only be framed by itself.
+     *
+     * @return string[] header name => value
+     */
+    protected function getSecurityHeaders()
+    {
+        return array_merge(parent::getSecurityHeaders(), [
+            'X-Frame-Options' => 'SAMEORIGIN',
+            'X-Content-Type-Options' => 'nosniff',
+        ]);
+    }
+
+    /**
      * Init context and dependencies, handles POST and GET
      *
      * @throws PrestaShopException
