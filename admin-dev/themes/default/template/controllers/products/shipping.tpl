@@ -77,6 +77,65 @@
 		</div>
 	</div>
 
+	{if $volumetricDivisors}
+	<div class="form-group">
+		<label class="control-label col-lg-2 col-lg-offset-1">
+			<span class="label-tooltip" data-toggle="tooltip" title="{l s='Volumetric weight = length x width x height / divisor. A carrier with a divisor charges the higher of the real weight and the volumetric weight.'}">
+				{l s='Volumetric weight'}
+			</span>
+		</label>
+		<div class="col-lg-6">
+			<table class="table" id="volumetric-weights" data-factor="{$volumetricFactor|floatval}" data-unit="{$ps_weight_unit|escape:'html':'UTF-8'}">
+				<thead>
+					<tr>
+						<th>{l s='Carrier'}</th>
+						<th class="text-right">{l s='Divisor'}</th>
+						<th class="text-right">{l s='Volumetric weight'}</th>
+						<th class="text-right">{l s='Charged weight'}</th>
+					</tr>
+				</thead>
+				<tbody>
+					{foreach $volumetricDivisors as $volumetricDivisor}
+					<tr data-divisor="{$volumetricDivisor.divisor|intval}">
+						<td>{if $volumetricDivisor.default}<em>{$volumetricDivisor.name|escape:'html':'UTF-8'}</em>{else}{$volumetricDivisor.name|escape:'html':'UTF-8'}{/if}</td>
+						<td class="text-right">{$volumetricDivisor.divisor|intval}</td>
+						<td class="text-right volumetric-weight"></td>
+						<td class="text-right charged-weight"></td>
+					</tr>
+					{/foreach}
+				</tbody>
+			</table>
+			<p class="help-block">{l s='For the product itself; combinations add their own dimension and weight impacts.'}</p>
+		</div>
+	</div>
+	<script type="text/javascript">
+		$(function () {
+			var $table = $('#volumetric-weights');
+			var factor = parseFloat($table.data('factor'));
+			var unit = $table.data('unit');
+			function readNumber(id) {
+				var value = parseFloat(String($('#' + id).val()).replace(',', '.'));
+				return isNaN(value) ? 0 : value;
+			}
+			function refreshVolumetricWeights() {
+				var width = readNumber('width');
+				var height = readNumber('height');
+				var depth = readNumber('depth');
+				var weight = readNumber('weight');
+				$table.find('tbody tr').each(function () {
+					var divisor = parseInt($(this).data('divisor'), 10);
+					var volumetric = (width > 0 && height > 0 && depth > 0) ? width * height * depth * factor / divisor : 0;
+					var charged = Math.max(weight, volumetric);
+					$(this).find('.volumetric-weight').text(volumetric.toFixed(2) + ' ' + unit);
+					$(this).find('.charged-weight').html((volumetric > weight ? '<strong>' : '') + charged.toFixed(2) + ' ' + unit + (volumetric > weight ? '</strong>' : ''));
+				});
+			}
+			$('#width, #height, #depth, #weight').on('keyup change', refreshVolumetricWeights);
+			refreshVolumetricWeights();
+		});
+	</script>
+	{/if}
+
 	<div class="form-group">
 		<div class="col-lg-1"><span class="pull-right">{include file="controllers/products/multishop/checkbox.tpl" field="additional_shipping_cost" type="default"}</span></div>
 		<label class="control-label col-lg-2" for="additional_shipping_cost">

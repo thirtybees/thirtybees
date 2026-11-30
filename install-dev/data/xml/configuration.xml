@@ -77,6 +77,9 @@
     <configuration id="PS_SHIPPING_FREE_WEIGHT" name="PS_SHIPPING_FREE_WEIGHT">
       <value>0</value>
     </configuration>
+    <configuration id="TB_VOLUMETRIC_DIVISOR" name="TB_VOLUMETRIC_DIVISOR">
+      <value>5000</value>
+    </configuration>
     <configuration id="PS_SHIPPING_METHOD" name="PS_SHIPPING_METHOD">
       <value>1</value>
     </configuration>

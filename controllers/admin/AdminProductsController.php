@@ -4932,12 +4932,40 @@ class AdminProductsControllerCore extends AdminController
                 'countries'                 => Country::getCountries($this->context->language->id),
             ]
         );
+        $data->assign([
+            'volumetricDivisors' => $this->getVolumetricDivisors(),
+            'volumetricFactor'   => Carrier::getVolumetricFactor(),
+        ]);
         $productId = (int)$obj->id;
         $pack = Pack::getProductLevelPack($productId);
         if ($pack) {
             $data->assign('packWeight', sprintf("%.2f", $pack->getWeight()));
         }
         $this->tpl_form_vars['custom_form'] = $data->fetch();
+    }
+
+    /**
+     * Returns the volumetric weight divisors to show on the Shipping tab:
+     * the default divisor, followed by every carrier that uses its own divisor
+     *
+     * @return array[] list of ['name' => string, 'divisor' => int, 'default' => bool]
+     *
+     * @throws PrestaShopException
+     */
+    protected function getVolumetricDivisors(): array
+    {
+        $divisors = [];
+        $defaultDivisor = (int)Configuration::get(Configuration::VOLUMETRIC_DIVISOR);
+        if ($defaultDivisor > 0) {
+            $divisors[] = ['name' => $this->l('Default divisor'), 'divisor' => $defaultDivisor, 'default' => true];
+        }
+        $carriers = Carrier::getCarriers((int)$this->context->language->id, false, false, false, null, Carrier::ALL_CARRIERS);
+        foreach ($carriers as $carrier) {
+            if ((int)$carrier['volumetric_divisor'] > 0) {
+                $divisors[] = ['name' => $carrier['name'], 'divisor' => (int)$carrier['volumetric_divisor'], 'default' => false];
+            }
+        }
+        return $divisors;
     }
 
     /**

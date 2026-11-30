@@ -1424,11 +1424,45 @@ class CarrierCore extends ObjectModel implements InitializationCallback
      */
     public function getVolumetricUnitWeight(float $width, float $height, float $depth): float
     {
-        $divisor = (int) $this->volumetric_divisor;
+        return static::calculateVolumetricWeight($width, $height, $depth, (int) $this->volumetric_divisor);
+    }
+
+    /**
+     * Returns the volumetric weight of one item for divisor $divisor
+     *
+     * Dimensions are in the shop dimension unit, the result is in the shop weight unit,
+     * see getVolumetricFactor().
+     *
+     * @param float $width
+     * @param float $height
+     * @param float $depth
+     * @param int $divisor
+     *
+     * @return float Volumetric weight, 0 when the divisor is not set or a dimension is missing
+     *
+     * @throws PrestaShopException
+     */
+    public static function calculateVolumetricWeight(float $width, float $height, float $depth, int $divisor): float
+    {
         if ($divisor <= 0 || $width <= 0 || $height <= 0 || $depth <= 0) {
             return 0.0;
         }
+        return $width * $height * $depth * static::getVolumetricFactor() / $divisor;
+    }
 
+    /**
+     * Returns the factor that turns width x height x depth / divisor into the shop weight unit
+     *
+     * The divisor is defined for centimeters and kilograms (cm3 / divisor = kg).
+     * PS_DIMENSION_UNIT mm, cm or m is supported, anything else is treated as cm.
+     * PS_WEIGHT_UNIT g or kg is supported, anything else is treated as kg.
+     *
+     * @return float
+     *
+     * @throws PrestaShopException
+     */
+    public static function getVolumetricFactor(): float
+    {
         switch (strtolower(trim((string) Configuration::get('PS_DIMENSION_UNIT')))) {
             case 'mm':
                 $toCentimeters = 0.1;
@@ -1439,15 +1473,11 @@ class CarrierCore extends ObjectModel implements InitializationCallback
             default:
                 $toCentimeters = 1.0;
         }
-
-        // cm3 / divisor = kg
-        $kilograms = ($width * $toCentimeters) * ($height * $toCentimeters) * ($depth * $toCentimeters) / $divisor;
-
+        $factor = $toCentimeters * $toCentimeters * $toCentimeters;
         if (strtolower(trim((string) Configuration::get('PS_WEIGHT_UNIT'))) === 'g') {
-            return $kilograms * 1000.0;
+            $factor *= 1000.0;
         }
-
-        return $kilograms;
+        return $factor;
     }
 
     /**
@@ -1456,6 +1486,9 @@ class CarrierCore extends ObjectModel implements InitializationCallback
      * Dimensions are read from the product, plus the combination impact, the
      * same way Product::getWidth() and friends do. Virtual products and
      * products with a missing dimension contribute nothing.
+     * The dimensions are read in two batched queries instead of Product::getWidth(),
+     * which loads a Product and a Combination per call; keep both in sync when the
+     * way combination dimensions are stored changes.
      *
      * @param array $lines List of ['id_product' => int, 'id_product_attribute' => int, 'quantity' => int|float]
      * @param int $idShop Shop to read the combination dimension impacts for

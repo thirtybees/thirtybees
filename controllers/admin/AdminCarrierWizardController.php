@@ -651,6 +651,7 @@ class AdminCarrierWizardControllerCore extends AdminController
                         'name'     => 'volumetric_divisor',
                         'required' => false,
                         'hint'     => $this->l('Leave 0 to use the real weight only. When set, shipping uses the higher of the real weight and length x width x height / divisor (dimensions in cm, weight in kg; 5000 is common for parcel carriers).').' '.$this->l('The value must be an integer.'),
+                        'desc'     => sprintf($this->l('New carriers start with the default divisor from Shipping > Preferences (%d).'), (int) Configuration::get(Configuration::VOLUMETRIC_DIVISOR)),
                     ],
                     [
                         'type'     => 'price',
@@ -719,7 +720,9 @@ class AdminCarrierWizardControllerCore extends AdminController
             'max_total_tax'  => $this->getFieldValue($carrier, 'max_total_tax'),
             'min_weight'     => $this->getFieldValue($carrier, 'min_weight'),
             'max_weight'     => $this->getFieldValue($carrier, 'max_weight'),
-            'volumetric_divisor' => $this->getFieldValue($carrier, 'volumetric_divisor'),
+            'volumetric_divisor' => Validate::isLoadedObject($carrier)
+                ? $this->getFieldValue($carrier, 'volumetric_divisor')
+                : (int) Configuration::get(Configuration::VOLUMETRIC_DIVISOR),
             'group'          => $this->getFieldValue($carrier, 'group'),
         ];
     }
