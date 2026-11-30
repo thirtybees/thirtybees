@@ -37,6 +37,12 @@ abstract class PaymentModuleCore extends Module
     const DEBUG_MODE = false;
 
     /**
+     * Seconds validateOrder() waits for another request that is validating the same cart.
+     * Kept short: every waiting request holds a PHP worker.
+     */
+    const VALIDATE_ORDER_LOCK_TIMEOUT = 10;
+
+    /**
      * @var int Current order's id
      */
     public $currentOrder;
@@ -360,6 +366,13 @@ abstract class PaymentModuleCore extends Module
      * Validate an order in database
      * Function called from a payment module
      *
+     * Runs under a per-cart database lock. Payment modules often validate the same cart from two
+     * requests at once (payment webhook and customer return url, or a double submit), and without
+     * the lock both requests can see "no order yet" and create two orders for one payment.
+     *
+     * When the cart already has a complete order created by this module, that order becomes
+     * currentOrder and true is returned, so the second request behaves like the first one.
+     *
      * @param int $idCart
      * @param int $idOrderState
      * @param float $amountPaid Amount really paid by customer (in the default currency)
@@ -377,6 +390,96 @@ abstract class PaymentModuleCore extends Module
      * @throws SmartyException
      */
     public function validateOrder(
+        $idCart,
+        $idOrderState,
+        $amountPaid,
+        $paymentMethod = 'Unknown',
+        $message = null,
+        $extraVars = [],
+        $currencySpecial = null,
+        $dontTouchAmount = false,
+        $secureKey = false,
+        ?Shop $shop = null
+    ) {
+        $idCart = (int)$idCart;
+        $conn = Db::getInstance();
+        $lockName = 'tb_validate_order_' . md5(_DB_NAME_ . _DB_PREFIX_) . '_' . $idCart;
+        if (! (int)$conn->getValue("SELECT GET_LOCK('" . pSQL($lockName) . "', " . (int)static::VALIDATE_ORDER_LOCK_TIMEOUT . ")")) {
+            Logger::addLog('PaymentModule::validateOrder - Order lock not obtained, cart is being validated by another request', 3, null, 'Cart', $idCart, true);
+            throw new PrestaShopException(sprintf(Tools::displayError('Cart [%s] is being validated by another request'), $idCart));
+        }
+        try {
+            if ($this->useExistingOrder($idCart, $secureKey)) {
+                return true;
+            }
+            return $this->createOrdersFromCart($idCart, $idOrderState, $amountPaid, $paymentMethod, $message, $extraVars, $currencySpecial, $dontTouchAmount, $secureKey, $shop);
+        } finally {
+            $conn->getValue("SELECT RELEASE_LOCK('" . pSQL($lockName) . "')");
+        }
+    }
+
+    /**
+     * Checks, inside the order lock, whether the cart already has orders. Reads the master
+     * database: a replica or the Cart::orderExists() cache can still say "no order".
+     *
+     * @param int $idCart
+     * @param string|false $secureKey
+     *
+     * @return bool true when the cart has a complete order of this module, now set as currentOrder;
+     *              false when the cart has no order yet
+     *
+     * @throws PrestaShopDatabaseException
+     * @throws PrestaShopException when the order belongs to another module, the secure key
+     *                             does not match, or an earlier validation was interrupted
+     */
+    protected function useExistingOrder(int $idCart, $secureKey): bool
+    {
+        $orders = Db::getInstance()->getArray(
+            (new DbQuery())
+                ->select('`id_order`, `module`, `current_state`, `secure_key`')
+                ->from('orders')
+                ->where('`id_cart` = ' . $idCart)
+                ->orderBy('`id_order`')
+        );
+        if (! $orders) {
+            return false;
+        }
+        foreach ($orders as $order) {
+            // current_state is written by the order history at the end of order validation
+            if (! (int)$order['current_state']) {
+                Logger::addLog('PaymentModule::validateOrder - Earlier validation of this cart was interrupted, order ' . (int)$order['id_order'] . ' is incomplete and needs a manual check', 3, null, 'Cart', $idCart, true);
+                throw new PrestaShopException(sprintf(Tools::displayError('Order [%s] of cart [%s] is incomplete'), (int)$order['id_order'], $idCart));
+            }
+        }
+        $last = end($orders);
+        if ($last['module'] !== $this->name || ($secureKey !== false && $secureKey != $last['secure_key'])) {
+            throw new PrestaShopException(sprintf(Tools::displayError('Order has already been placed using cart [%s]'), $idCart));
+        }
+        Logger::addLog('PaymentModule::validateOrder - Cart already has order ' . (int)$last['id_order'] . ', returned it instead of creating a second one', 2, null, 'Cart', $idCart, true);
+        $this->currentOrder = (int)$last['id_order'];
+        return true;
+    }
+
+    /**
+     * Creates the orders of the cart. Called by validateOrder() while it holds the order lock.
+     *
+     * @param int $idCart
+     * @param int $idOrderState
+     * @param float $amountPaid Amount really paid by customer (in the default currency)
+     * @param string $paymentMethod Payment method (eg. 'Credit card')
+     * @param string|null $message Message to attach to order
+     * @param array $extraVars
+     * @param int|null $currencySpecial
+     * @param bool $dontTouchAmount
+     * @param bool $secureKey
+     * @param Shop|null $shop
+     *
+     * @return bool
+     * @throws PrestaShopDatabaseException
+     * @throws PrestaShopException
+     * @throws SmartyException
+     */
+    protected function createOrdersFromCart(
         $idCart,
         $idOrderState,
         $amountPaid,
