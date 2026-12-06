@@ -1084,7 +1084,7 @@ class ShopCore extends ObjectModel
     /**
      * Add an sql restriction for shops fields
      *
-     * @param bool $share If false, dont check share datas from group. Else can take a Shop::SHARE_* constant value
+     * @param string|false $share If false, dont check share datas from group. Else can take a Shop::SHARE_* constant value
      * @param string $alias
      *
      * @return string
