@@ -92,12 +92,51 @@ class AdminTranslationsControllerCore extends AdminController
             $emailFile = _PS_ROOT_DIR_.$email;
         }
 
-
-        if (file_exists($emailFile)) {
+        if (static::validateEmailFilePath($emailFile)) {
             return (string)file_get_contents($emailFile);
         }
 
         return '';
+    }
+
+    /**
+     * Validates if email file path is correct - file is either within mails core directory,
+     * or within modules mails directory
+     *
+     * @param string $emailFile
+     * @return bool
+     */
+    protected static function validateEmailFilePath(string $emailFile): bool
+    {
+        // we can return only .txt and .html file
+        if (!str_ends_with($emailFile, '.html') && !str_ends_with($emailFile, '.txt')) {
+            return false;
+        }
+
+        if (! file_exists($emailFile)) {
+            return false;
+        }
+
+        $fullPath = realpath($emailFile);
+        if (!$fullPath) {
+            return false;
+        }
+
+        if (! file_exists($fullPath)) {
+            return false;
+        }
+
+        // core email path
+        if (strpos($fullPath, _PS_MAIL_DIR_) === 0) {
+            return true;
+        }
+
+        // module email path
+        if (strpos($fullPath, _PS_MODULE_DIR_) === 0 && str_contains($fullPath, '/mails/')) {
+            return true;
+        }
+
+        return false;
     }
 
     /**
