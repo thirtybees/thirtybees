@@ -4266,7 +4266,25 @@ class AdminControllerCore extends Controller implements DatasetQuery
                 $this->errors[] = Tools::displayError('You do not have permission to edit this.');
             }
         } elseif (Tools::getValue('action') && method_exists($this, 'process'.ucfirst(Tools::toCamelCase(Tools::getValue('action'))))) {
-            $this->action = Tools::getValue('action');
+            // state-changing actions requested through the generic action= parameter must honour the same
+            // permissions as the dedicated buttons handled above
+            $requestedAction = Tools::toCamelCase(Tools::getValue('action'));
+            if (preg_match('/^(bulk)?(delete|remove)/i', $requestedAction)) {
+                $allowed = $this->hasDeletePermission();
+            } elseif (preg_match('/^(add|new|duplicate)/i', $requestedAction)) {
+                $allowed = $this->hasAddPermission();
+            } elseif (preg_match('/^save/i', $requestedAction)) {
+                $allowed = Tools::getValue($this->identifier) ? $this->hasEditPermission() : $this->hasAddPermission();
+            } elseif (preg_match('/^(update|bulk|enable|disable|status|toggle|position|submit)/i', $requestedAction)) {
+                $allowed = $this->hasEditPermission();
+            } else {
+                $allowed = $this->canProcessCustomAction($requestedAction);
+            }
+            if ($allowed) {
+                $this->action = Tools::getValue('action');
+            } else {
+                $this->errors[] = Tools::displayError('You do not have permission to perform this action.');
+            }
         } elseif (Tools::isSubmit('submitFields') && $this->required_database && $this->hasAddPermission() && $this->hasDeletePermission()) {
             $this->action = 'update_fields';
         } elseif (is_array($this->bulk_actions)) {
@@ -5432,5 +5450,14 @@ class AdminControllerCore extends Controller implements DatasetQuery
             $start = (Tools::getIntValue('submitFilter' . $this->list_id) - 1) * $pageSize;
         }
         return $start;
+    }
+
+    /**
+     * @param string $requestedAction
+     * @return bool
+     */
+    protected function canProcessCustomAction(string $requestedAction): bool
+    {
+        return true;
     }
 }
