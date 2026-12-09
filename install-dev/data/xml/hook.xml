@@ -184,6 +184,9 @@
     <hook id="displayBackOfficeHeader" live_edit="0">
       <name>displayBackOfficeHeader</name><title>Administration panel header</title><description>This hook is displayed in the header of the admin panel</description>
     </hook>
+    <hook id="actionAdminControllerInitPageHeaderToolbarAfter" live_edit="0">
+      <name>actionAdminControllerInitPageHeaderToolbarAfter</name><title>Administration page header toolbar initialized</title><description>Receives the controller and display mode after the page header toolbar is initialized. Modules can add, remove or reorder entries in the controller's page_header_toolbar_btn array before rendering.</description>
+    </hook>
     <hook id="displayBackOfficeTop" live_edit="0">
       <name>displayBackOfficeTop</name><title>Administration panel hover the tabs</title><description>This hook is displayed on the roll hover of the tabs within the admin panel</description>
     </hook>
