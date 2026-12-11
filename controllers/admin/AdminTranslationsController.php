@@ -374,6 +374,19 @@ class AdminTranslationsControllerCore extends AdminController
         }
 
         /* PrestaShop demo mode */
+
+        // This controller does not run AdminController::postProcess(), so it
+        // needs its own check: a truncated form would save without the
+        // translations PHP dropped.
+        if ($this->isPostTruncated()) {
+            $this->errors[] = sprintf(
+                Tools::displayError('This form has more fields than the server accepts (max_input_vars = %d), so some of them were lost and the form was not processed. Ask your host to raise max_input_vars in the PHP configuration.'),
+                (int) ini_get('max_input_vars')
+            );
+
+            return;
+        }
+
         try {
             if (Tools::isSubmit('submitCopyLang')) {
                 if ($this->hasAddPermission()) {
@@ -1740,6 +1753,8 @@ class AdminTranslationsControllerCore extends AdminController
         static $cacheFile = [];
         static $strWrite = '';
         static $arrayCheckDuplicate = [];
+        static $existingEntries = [];
+        static $postedPatterns = [];
 
         // Set file_name in static var, this allow to open and wright the file just one time
         if (!isset($cacheFile[$themeName.'-'.$fileName])) {
@@ -1763,6 +1778,11 @@ class AdminTranslationsControllerCore extends AdminController
             // this string is initialized one time for a file
             $strWrite .= "<?php\n\nglobal \$_MODULE;\n\$_MODULE = array();\n";
             $arrayCheckDuplicate = [];
+            // Entries the form does not post (a string the parser cannot find,
+            // or a field the browser left out because it was not changed) keep
+            // their saved value instead of being dropped from the file.
+            $existingEntries = $this->readModuleTranslationEntries($fileName);
+            $postedPatterns = [];
         }
 
         foreach ($files as $file) {
@@ -1788,6 +1808,10 @@ class AdminTranslationsControllerCore extends AdminController
                         $pattern = '\'<{'.strtolower($moduleName).'}prestashop>'.strtolower($templateName).'_'.md5($key).'\'';
                     }
 
+                    if (array_key_exists($postKey, $_POST)) {
+                        // Posted, even when empty: an emptied field removes the entry.
+                        $postedPatterns[$pattern] = true;
+                    }
                     if (array_key_exists($postKey, $_POST) && !in_array($pattern, $arrayCheckDuplicate)) {
                         if ($_POST[$postKey] == '') {
                             continue;
@@ -1800,12 +1824,42 @@ class AdminTranslationsControllerCore extends AdminController
             }
         }
 
-        if (isset($cacheFile[$themeName.'-'.$fileName]) && $strWrite != "<?php\n\nglobal \$_MODULE;\n\$_MODULE = array();\n") {
-            file_put_contents($fileName, $strWrite);
+        if (isset($cacheFile[$themeName.'-'.$fileName]) && $postedPatterns) {
+            $keep = '';
+            foreach ($existingEntries as $pattern => $line) {
+                if (!isset($postedPatterns[$pattern])) {
+                    $keep .= $line."\n";
+                }
+            }
+            file_put_contents($fileName, $strWrite.$keep);
             if (function_exists('opcache_invalidate')) {
                 opcache_invalidate($fileName);
             }
         }
+    }
+
+    /**
+     * Returns the entries of a module translation file, as the lines that set
+     * them, keyed by the quoted key the same way findAndWriteTranslationsIntoFile()
+     * builds it ('<{module}theme>source_md5'). The file is read as text, not
+     * included, so the translations loaded for the current request stay as
+     * they are.
+     *
+     * @param string $fileName
+     *
+     * @return string[]
+     */
+    protected function readModuleTranslationEntries($fileName)
+    {
+        $content = file_exists($fileName) ? (string) file_get_contents($fileName) : '';
+        $entries = [];
+        if (preg_match_all('/^\s*\$_MODULE\[(\'[^\'\\\\]+\')\]\s*=\s*\'(?:[^\'\\\\]|\\\\.)*\'\s*;/m', $content, $matches)) {
+            foreach ($matches[1] as $i => $pattern) {
+                $entries[$pattern] = trim($matches[0][$i]);
+            }
+        }
+
+        return $entries;
     }
 
     /**
