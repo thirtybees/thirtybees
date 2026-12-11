@@ -42,6 +42,11 @@ require_once(_PS_ADMIN_DIR_.'/init.php');
 
 ServiceLocator::getInstance()->getErrorHandler()->setErrorResponseHandler(new JSendErrorResponse(_PS_MODE_DEV_));
 
+if (!Context::getContext()->employee->hasAccess(AdminProductsController::class, Profile::PERMISSION_VIEW)) {
+    http_response_code(403);
+    exit;
+}
+
 $query = Tools::getValue('q', false);
 if (!$query or $query == '' or strlen($query) < 1) {
     exit;
@@ -60,11 +65,19 @@ if ($pos = strpos($query, ' (ref:')) {
 
 $excludeIds = Tools::getValue('excludeIds', false);
 $returnType = Tools::getValue('returnType');
+$excludePackItself = 0;
 if ($excludeIds && $excludeIds != 'NaN') {
     $excludeIds = implode(',', array_map('intval', explode(',', $excludeIds)));
 } else {
     $excludeIds = '';
-    $excludePackItself= Tools::getValue('packItself', false);
+    $packItself = Tools::getValue('packItself', false);
+    if ($packItself !== false && $packItself !== '') {
+        if ((!is_string($packItself) && !is_int($packItself)) || !Validate::isUnsignedId($packItself)) {
+            http_response_code(400);
+            exit;
+        }
+        $excludePackItself = (int) $packItself;
+    }
 }
 
 // Excluding downloadable products from packs because download from pack is not supported
