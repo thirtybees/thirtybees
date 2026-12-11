@@ -183,16 +183,12 @@ class TranslateCore
                 $ret = $string;
             }
 
-            $ret = static::escapeModuleTranslation($ret, $sprintf, $js);
-
-            if ($sprintf === null) {
-                $langCache[$cacheKey] = $ret;
-            } else {
-                return $ret;
-            }
+            // Cached before formatting: the key does not include $sprintf, so a
+            // later call with arguments must not find an unformatted copy here.
+            $langCache[$cacheKey] = $ret;
         }
 
-        return $langCache[$cacheKey];
+        return static::escapeModuleTranslation($langCache[$cacheKey], $sprintf, $js);
     }
 
     /**

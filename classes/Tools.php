@@ -1591,7 +1591,7 @@ class ToolsCore
     /**
      * Get token to prevent CSRF
      *
-     * @param string|true $page token to encrypt
+     * @param string|bool $page token to encrypt: true for the current script, false for a token of the customer alone
      * @param Context|null $context
      *
      * @return string
