@@ -90,8 +90,8 @@
 			<div class="back panel">
 				<form action="#" id="forgot_password_form" method="post">
 					<div class="alert alert-info">
-						<h4>{l s='Forgot your password?'}</h4>
-						<p>{l s='In order to receive your access code by email, please enter the address you provided during the registration process.'}</p>
+						<h4>{l s='Reset your password'}</h4>
+						<p>{l s='Enter the email address associated with your employee account to request a secure password reset link.'}</p>
 					</div>
 					<div class="form-group">
 						<label class="control-label" for="email_forgot">
