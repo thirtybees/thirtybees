@@ -2541,6 +2541,11 @@ class AdminControllerCore extends Controller implements DatasetQuery
     /**
      * Assign smarty variables for all default views, list and form, then call other init functions
      *
+     * After initializing the page header toolbar, actionAdminControllerInitPageHeaderToolbarAfter
+     * receives this controller and its display mode. Modules can add, remove or reorder entries
+     * in the controller's page_header_toolbar_btn array before it is assigned to Smarty.
+     * Hook return values are ignored.
+     *
      * @return void
      *
      * @throws PrestaShopException
@@ -2558,6 +2563,11 @@ class AdminControllerCore extends Controller implements DatasetQuery
         $this->getLanguages();
         $this->initToolbar();
         $this->initPageHeaderToolbar();
+
+        Hook::triggerEvent('actionAdminControllerInitPageHeaderToolbarAfter', [
+            'controller' => $this,
+            'display'    => (string) $this->display,
+        ]);
 
         if ($this->display == 'edit' || $this->display == 'add') {
             if ($this->className) {
