@@ -45,6 +45,47 @@
 
 {block name=script}
 	$(document).ready(function(){
+		{if !empty($employee_invitation_confirmation)}
+		var $employeeForm = $('#employee_form');
+		var invitationConfirmationOpen = false;
+		var invitationConfirmationTitle = {$employee_invitation_confirmation_title|json_encode};
+		var invitationEmailLabel = {$employee_invitation_email_label|json_encode};
+		var invitationActiveMessage = {$employee_invitation_active_message|json_encode};
+		var inactiveEmailLabel = {$employee_invitation_inactive_email_label|json_encode};
+		var invitationInactiveMessage = {$employee_invitation_inactive_message|json_encode};
+
+		$employeeForm.on('submit.employeeInvitation', function(event){
+			var email = $.trim($employeeForm.find('input[name="email"]').val());
+			var active = $employeeForm.find('input[name="active"]:checked').val() === '1';
+			var confirmationKey = email + '|' + (active ? '1' : '0');
+
+			if (!email || $employeeForm.data('invitation-confirmed') === confirmationKey) {
+				return true;
+			}
+
+			event.preventDefault();
+			if (invitationConfirmationOpen) {
+				return false;
+			}
+
+			invitationConfirmationOpen = true;
+			var escapedEmail = $('<div>').text(email).html();
+			var message = (active ? invitationEmailLabel : inactiveEmailLabel)
+				+ ' <strong>' + escapedEmail + '</strong><br><br>'
+				+ (active ? invitationActiveMessage : invitationInactiveMessage);
+
+			jConfirm(message, invitationConfirmationTitle, function(confirmed){
+				invitationConfirmationOpen = false;
+				if (confirmed) {
+					$employeeForm.data('invitation-confirmed', confirmationKey);
+					$employeeForm.trigger('submit');
+				}
+			});
+
+			return false;
+		});
+		{/if}
+
 		$('select[name=id_profile]').change(function(){
 			ifSuperAdmin($(this));
 
