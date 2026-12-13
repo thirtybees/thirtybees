@@ -65,6 +65,16 @@ class PackCore
      */
     protected ?Product $product = null;
 
+    /**
+     * @var int Number of suspendRefresh() calls that were not resumed yet
+     */
+    protected static int $refreshSuspended = 0;
+
+    /**
+     * @var int[] Products that changed while the refresh was suspended, indexed by id
+     */
+    protected static array $refreshQueue = [];
+
 
     /**
      * @param int $productId
@@ -189,6 +199,7 @@ class PackCore
             Cache::clean($cacheKey);
             $packs = static::getPacks($this->productId);
             Db::getInstance()->update('product', ['cache_is_pack' => $packs ? 1 : 0], 'id_product = ' . $this->productId);
+            static::refreshCalculatedValues($this->productId);
             return true;
         }
         return false;
@@ -318,15 +329,49 @@ class PackCore
         if (! $productId || (! static::calculatesWeight() && ! static::calculatesWholesalePrice())) {
             return;
         }
-        $packProductIds = [];
-        if (static::getPacks($productId)) {
-            $packProductIds[$productId] = $productId;
+        static::$refreshQueue[$productId] = $productId;
+        if (static::$refreshSuspended) {
+            return;
         }
-        foreach (static::getPacksContaining($productId, static::ANY_COMBINATION) as $pack) {
-            $packProductIds[$pack->getProductId()] = $pack->getProductId();
+        $productIds = static::$refreshQueue;
+        static::$refreshQueue = [];
+        $packProductIds = [];
+        foreach ($productIds as $id) {
+            $packProductIds[$id] = $id;
+            foreach (static::getPacksContaining($id, static::ANY_COMBINATION) as $pack) {
+                $packProductIds[$pack->getProductId()] = $pack->getProductId();
+            }
         }
         foreach ($packProductIds as $packProductId) {
             static::updateCalculatedValues($packProductId);
+        }
+    }
+
+    /**
+     * Postpones refreshCalculatedValues() until resumeRefresh() is called.
+     *
+     * Use this around code that saves many combinations, so every pack is calculated once at the end
+     * instead of after every combination. Calls can be nested.
+     *
+     * @return void
+     */
+    public static function suspendRefresh()
+    {
+        static::$refreshSuspended++;
+    }
+
+    /**
+     * Ends suspendRefresh(), and refreshes all products that changed in the meantime
+     *
+     * @return void
+     *
+     * @throws PrestaShopException
+     */
+    public static function resumeRefresh()
+    {
+        static::$refreshSuspended = max(0, static::$refreshSuspended - 1);
+        if (! static::$refreshSuspended && static::$refreshQueue) {
+            static::refreshCalculatedValues((int)reset(static::$refreshQueue));
         }
     }
 
@@ -344,10 +389,13 @@ class PackCore
                 ->select('DISTINCT id_product_pack')
                 ->from('pack')
         );
+        $count = 0;
         foreach ($rows as $row) {
-            static::updateCalculatedValues((int)$row['id_product_pack']);
+            if (static::updateCalculatedValues((int)$row['id_product_pack'])) {
+                $count++;
+            }
         }
-        return count($rows);
+        return $count;
     }
 
     /**
@@ -363,15 +411,15 @@ class PackCore
      *
      * @param int $productId
      *
-     * @return void
+     * @return bool true when values were calculated, false when there was nothing to calculate
      *
      * @throws PrestaShopException
      */
-    public static function updateCalculatedValues(int $productId)
+    public static function updateCalculatedValues(int $productId): bool
     {
         $packs = static::getPacks($productId);
         if (! $packs) {
-            return;
+            return false;
         }
         $product = Db::getInstance()->getRow(
             (new DbQuery())
@@ -380,12 +428,13 @@ class PackCore
                 ->where('id_product = ' . $productId)
         );
         if (! $product) {
-            throw new PrestaShopException(sprintf('Pack product %d not found', $productId));
+            // pack items of a product that is being deleted
+            return false;
         }
         $updateWeight = static::calculatesWeight() && ! $product['pack_weight_manual'];
         $updateWholesalePrice = static::calculatesWholesalePrice() && ! $product['pack_wholesale_price_manual'];
         if (! $updateWeight && ! $updateWholesalePrice) {
-            return;
+            return false;
         }
 
         $conn = Db::getInstance();
@@ -446,7 +495,13 @@ class PackCore
                     }
                 }
             }
+            Cache::clean('objectmodel_Combination_' . $combinationId . '_*');
         }
+        Cache::clean('objectmodel_Product_' . $productId . '_*');
+        if (PageCache::isEnabled()) {
+            PageCache::invalidateEntity('product', $productId);
+        }
+        return true;
     }
 
     /**
@@ -461,7 +516,7 @@ class PackCore
      */
     public function getResolvedWeight(int $packCombinationId): float
     {
-        $conn = Db::readOnly();
+        $conn = Db::getInstance();
         $weight = 0.0;
         foreach ($this->getPackItems() as $item) {
             $itemCombinationId = static::resolveItemCombinationId($item, $packCombinationId);
@@ -491,7 +546,7 @@ class PackCore
      */
     public function getResolvedWholesalePrice(int $packCombinationId, int $shopId): float
     {
-        $conn = Db::readOnly();
+        $conn = Db::getInstance();
         $price = 0.0;
         foreach ($this->getPackItems() as $item) {
             $itemCombinationId = static::resolveItemCombinationId($item, $packCombinationId);

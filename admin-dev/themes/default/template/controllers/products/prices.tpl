@@ -133,12 +133,12 @@ $(document).ready(function () {
                     value="{displayPriceValue price=$product->wholesale_price}"
                     onkeyup="if (isArrowKey(event)) return;
                              this.value = this.value.replace(/,/g, '.');"
-                    {if !empty($isPack) && $packCalculateWholesalePrice && !$product->pack_wholesale_price_manual}readonly="readonly"{/if}
+                    {if !empty($isProductLevelPack) && $packCalculateWholesalePrice && !$product->pack_wholesale_price_manual}readonly="readonly"{/if}
                 />
 			</div>
 		</div>
-		{if !empty($isPack) && $packCalculateWholesalePrice}
-			<p class="col-lg-9 col-lg-offset-3 help-block pack-wholesale-calculated" {if $product->pack_wholesale_price_manual}style="display:none"{/if}>
+		{if !empty($packCalculateWholesalePrice)}
+			<p class="col-lg-9 col-lg-offset-3 help-block pack-wholesale-calculated" {if !$isProductLevelPack || $product->pack_wholesale_price_manual}style="display:none"{/if}>
 				{l s='Calculated from the wholesale prices of the pack items. Saved when the product is saved.'}
 			</p>
 		{/if}
@@ -149,8 +149,8 @@ $(document).ready(function () {
 			</p>
 		{/if}
 	</div>
-	{if !empty($isPack) && $packCalculateWholesalePrice}
-	<div class="form-group">
+	{if !empty($packCalculateWholesalePrice)}
+	<div class="form-group" id="pack-wholesale-price-mode" {if !$isPack}style="display:none"{/if}>
 		<label class="control-label col-lg-2 col-lg-offset-1">
 			<span class="label-tooltip" data-toggle="tooltip" title="{l s='Calculated: the wholesale price is the sum of the wholesale prices of the pack items, and follows every change of an item. Manual: you enter the wholesale price yourself.'}">
 				{l s='Pack wholesale price'}
@@ -168,10 +168,14 @@ $(document).ready(function () {
 	</div>
 	<script type="text/javascript">
 		$(function () {
-			$('input[name="pack_wholesale_price_manual"]').on('change', function () {
-				var manual = $('#pack_wholesale_price_manual_on').is(':checked');
-				$('#wholesale_price').prop('readonly', !manual);
-				$('.pack-wholesale-calculated').toggle(!manual);
+			$(document).on('change click', 'input[name="pack_wholesale_price_manual"], input[name="type_product"]', function () {
+				var typeLoaded = $('input[name="type_product"]').length > 0;
+				var isProductLevelPack = typeLoaded ? $('#pack_product').is(':checked') : {if $isProductLevelPack}true{else}false{/if};
+				var isPack = typeLoaded ? $('#pack_product, #pack_combination').is(':checked') : {if $isPack}true{else}false{/if};
+				var calculated = isProductLevelPack && !$('#pack_wholesale_price_manual_on').is(':checked');
+				$('#pack-wholesale-price-mode').toggle(isPack);
+				$('#wholesale_price').prop('readonly', calculated);
+				$('.pack-wholesale-calculated').toggle(calculated);
 			});
 		});
 	</script>

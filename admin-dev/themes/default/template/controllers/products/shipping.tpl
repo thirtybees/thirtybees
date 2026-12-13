@@ -62,8 +62,8 @@
 		</div>
 	</div>
 
-	{if !empty($isPack) && $packCalculateWeight}
-	<div class="form-group">
+	{if $packCalculateWeight}
+	<div class="form-group pack-weight-mode" {if !$isPack}style="display:none"{/if}>
 		<label class="control-label col-lg-2 col-lg-offset-1">
 			<span class="label-tooltip" data-toggle="tooltip" title="{l s='Calculated: the weight is the sum of the item weights plus the packaging weight, and follows every change of an item. Manual: you enter the weight yourself.'}">
 				{l s='Pack weight'}
@@ -80,7 +80,7 @@
 		</div>
 	</div>
 
-	<div class="form-group">
+	<div class="form-group pack-weight-mode" {if !$isPack}style="display:none"{/if}>
 		<label class="control-label col-lg-2 col-lg-offset-1" for="packaging_weight">
 			<span class="label-tooltip" data-toggle="tooltip" title="{l s='Weight of the box or wrapping of this pack. It is added to the weight of the pack items.'}">
 				{l s='Packaging weight'}
@@ -100,28 +100,32 @@
 		<div class="col-lg-9">
 			<div class="input-group col-lg-3">
 				<span class="input-group-addon">{$ps_weight_unit}</span>
-				<input maxlength="14" id="weight" name="weight" type="text" value="{$product->weight}" onkeyup="if (isArrowKey(event)) return ;this.value = this.value.replace(/,/g, '.');" {if !empty($isPack) && $packCalculateWeight && !$product->pack_weight_manual}readonly="readonly"{/if} />
+				<input maxlength="14" id="weight" name="weight" type="text" value="{$product->weight}" onkeyup="if (isArrowKey(event)) return ;this.value = this.value.replace(/,/g, '.');" {if $isProductLevelPack && $packCalculateWeight && !$product->pack_weight_manual}readonly="readonly"{/if} />
 			</div>
-			{if !empty($isPack) && $packCalculateWeight}
-			<p class="help-block pack-weight-calculated" {if $product->pack_weight_manual}style="display:none"{/if}>
+			{if $packCalculateWeight}
+			<p class="help-block pack-weight-calculated" {if !$isProductLevelPack || $product->pack_weight_manual}style="display:none"{/if}>
 				{l s='Calculated from the pack items plus the packaging weight. Saved when the product is saved.'}
 			</p>
 			{/if}
 			{if isset($packWeight)}
-			<p class="help-block pack-weight-manual" {if !empty($isPack) && $packCalculateWeight && !$product->pack_weight_manual}style="display:none"{/if}>
+			<p class="help-block pack-weight-manual" {if $packCalculateWeight && !$product->pack_weight_manual}style="display:none"{/if}>
 				{l s='Calculated weight of pack items is [1]%1$s %2$s[/1]' sprintf=[$packWeight, $ps_weight_unit] tags=['<a class="copy-weight" href="#">']}
 			</p>
 			{/if}
 		</div>
 	</div>
-	{if !empty($isPack) && $packCalculateWeight}
+	{if $packCalculateWeight}
 	<script type="text/javascript">
 		$(function () {
-			$('input[name="pack_weight_manual"]').on('change', function () {
-				var manual = $('#pack_weight_manual_on').is(':checked');
-				$('#weight').prop('readonly', !manual);
-				$('.pack-weight-calculated').toggle(!manual);
-				$('.pack-weight-manual').toggle(manual);
+			$(document).on('change click', 'input[name="pack_weight_manual"], input[name="type_product"]', function () {
+				var typeLoaded = $('input[name="type_product"]').length > 0;
+				var isProductLevelPack = typeLoaded ? $('#pack_product').is(':checked') : {if $isProductLevelPack}true{else}false{/if};
+				var isPack = typeLoaded ? $('#pack_product, #pack_combination').is(':checked') : {if $isPack}true{else}false{/if};
+				var calculated = isProductLevelPack && !$('#pack_weight_manual_on').is(':checked');
+				$('.pack-weight-mode').toggle(isPack);
+				$('#weight').prop('readonly', calculated);
+				$('.pack-weight-calculated').toggle(calculated);
+				$('.pack-weight-manual').toggle(isProductLevelPack && !calculated);
 			});
 		});
 	</script>

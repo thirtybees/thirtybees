@@ -602,7 +602,7 @@ class ProductCore extends ObjectModel implements InitializationCallback
             'packaging_weight'          => ['type' => self::TYPE_FLOAT, 'validate' => 'isUnsignedFloat', 'dbDefault' => '0.000000'],
             'pack_weight_manual'        => ['type' => self::TYPE_BOOL, 'validate' => 'isBool', 'dbDefault' => '0'],
             'pack_wholesale_price_manual' => ['type' => self::TYPE_BOOL, 'validate' => 'isBool', 'dbDefault' => '0'],
-            'hs_code'                   =>['type' => self::TYPE_STRING, 'validate' => 'isHsCode', 'size' => 12, 'default' => ''],
+            'hs_code'                   => ['type' => self::TYPE_STRING, 'validate' => 'isHsCode', 'size' => 12, 'default' => ''],
             'country_of_origin'         => ['type' => self::TYPE_INT, 'validate' => 'isUnsignedId', 'dbNullable' => false, 'dbDefault' => '0'],
             'age_verification'          => ['type' => self::TYPE_BOOL, 'validate' => 'isBool', 'dbType' => 'tinyint(1)', 'dbDefault' => '0'],
             'dangerous_goods'           => ['type' => self::TYPE_BOOL,   'validate' => 'isBool', 'dbType' => 'tinyint(1)', 'dbDefault' => '0'],
@@ -4385,8 +4385,13 @@ class ProductCore extends ObjectModel implements InitializationCallback
         $result = true;
         $combinations = new PrestaShopCollection('Combination');
         $combinations->where('id_product', '=', $this->id);
-        foreach ($combinations as $combination) {
-            $result = $combination->delete() && $result;
+        Pack::suspendRefresh();
+        try {
+            foreach ($combinations as $combination) {
+                $result = $combination->delete() && $result;
+            }
+        } finally {
+            Pack::resumeRefresh();
         }
         SpecificPriceRule::applyAllRules([(int) $this->id]);
         Tools::clearColorListCache($this->id);
@@ -4713,11 +4718,19 @@ class ProductCore extends ObjectModel implements InitializationCallback
      */
     public function deletePack()
     {
-        return Db::getInstance()->execute(
+        $packs = Pack::getPacksContaining((int) $this->id, Pack::ANY_COMBINATION);
+        $result = Db::getInstance()->execute(
             'DELETE FROM `'._DB_PREFIX_.'pack`
 			WHERE `id_product_pack` = '.(int) $this->id.'
 			OR `id_product_item` = '.(int) $this->id
         );
+        Cache::clean('Pack_'.(int) $this->id);
+        foreach ($packs as $pack) {
+            Cache::clean('Pack_'.$pack->getProductId());
+            Pack::refreshCalculatedValues($pack->getProductId());
+        }
+
+        return $result;
     }
 
     /**
@@ -5232,33 +5245,39 @@ class ProductCore extends ObjectModel implements InitializationCallback
     public function generateMultipleCombinations($combinations, $attributes)
     {
         $res = true;
-        foreach ($combinations as $key => $combination) {
-            $idCombination = (int) $this->productAttributeExists($attributes[$key], false, null, true, true);
-            $obj = new Combination($idCombination);
+        // calculate packs once, after the attributes of all combinations are stored
+        Pack::suspendRefresh();
+        try {
+            foreach ($combinations as $key => $combination) {
+                $idCombination = (int) $this->productAttributeExists($attributes[$key], false, null, true, true);
+                $obj = new Combination($idCombination);
 
-            if ($idCombination) {
-                $obj->minimal_quantity = 1;
-                $obj->available_date = '0000-00-00';
-            }
-
-            foreach ($combination as $field => $value) {
-                $obj->$field = $value;
-            }
-
-            $this->setAvailableDate();
-
-            $obj->save();
-
-            if (!$idCombination) {
-                $attributeList = [];
-                foreach ($attributes[$key] as $idAttribute) {
-                    $attributeList[] = [
-                        'id_product_attribute' => (int) $obj->id,
-                        'id_attribute'         => (int) $idAttribute,
-                    ];
+                if ($idCombination) {
+                    $obj->minimal_quantity = 1;
+                    $obj->available_date = '0000-00-00';
                 }
-                $res = Db::getInstance()->insert('product_attribute_combination', $attributeList) && $res;
+
+                foreach ($combination as $field => $value) {
+                    $obj->$field = $value;
+                }
+
+                $this->setAvailableDate();
+
+                $obj->save();
+
+                if (!$idCombination) {
+                    $attributeList = [];
+                    foreach ($attributes[$key] as $idAttribute) {
+                        $attributeList[] = [
+                            'id_product_attribute' => (int) $obj->id,
+                            'id_attribute'         => (int) $idAttribute,
+                        ];
+                    }
+                    $res = Db::getInstance()->insert('product_attribute_combination', $attributeList) && $res;
+                }
             }
+        } finally {
+            Pack::resumeRefresh();
         }
         $res = $this->checkDefaultAttributes() && $res;
 
@@ -5503,6 +5522,7 @@ class ProductCore extends ObjectModel implements InitializationCallback
         if (!$idProductAttribute || !$result) {
             return false;
         }
+        Pack::refreshCalculatedValues((int) $this->id);
 
         return $idProductAttribute;
     }

@@ -4063,6 +4063,7 @@ class AdminProductsControllerCore extends AdminController
             }
             $data->assign([
                 'isPack'                      => (bool)$packs,
+                'isProductLevelPack'          => isset($packs[Pack::PRODUCT_LEVEL_PACK]),
                 'packCalculateWholesalePrice' => Pack::calculatesWholesalePrice(),
             ]);
 
@@ -4946,6 +4947,7 @@ class AdminProductsControllerCore extends AdminController
         }
         $data->assign([
             'isPack'              => (bool)Pack::getPacks($productId),
+            'isProductLevelPack'  => (bool)$pack,
             'packCalculateWeight' => Pack::calculatesWeight(),
         ]);
         $this->tpl_form_vars['custom_form'] = $data->fetch();
@@ -5220,6 +5222,11 @@ class AdminProductsControllerCore extends AdminController
                 $images = Image::getImages($this->context->language->id, $product->id);
                 $data->assign('tax_exclude_option', Tax::excludeTaxeOption());
                 $data->assign('ps_weight_unit', Configuration::get('PS_WEIGHT_UNIT'));
+                $isPack = (bool)Pack::getPacks((int)$product->id);
+                $data->assign([
+                    'calculatedPackWeight'         => $isPack && Pack::calculatesWeight() && !$product->pack_weight_manual,
+                    'calculatedPackWholesalePrice' => $isPack && Pack::calculatesWholesalePrice() && !$product->pack_wholesale_price_manual,
+                ]);
                 $data->assign('ps_dimension_unit', Configuration::get('PS_DIMENSION_UNIT'));
                 $data->assign('ps_use_ecotax', Configuration::get('PS_USE_ECOTAX'));
                 $data->assign('field_value_unity', $this->getFieldValue($product, 'unity'));

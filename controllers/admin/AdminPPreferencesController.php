@@ -307,7 +307,7 @@ class AdminPPreferencesControllerCore extends AdminController
                 'fields' => [
                     Configuration::PACK_CALCULATE_WEIGHT => [
                         'title'      => $this->l('Calculate pack weight from its items'),
-                        'hint'       => $this->l('When active, the weight of a pack is the sum of the weights of its items plus the packaging weight of the pack, and is updated whenever an item changes. A pack can still be set to a manual weight on its Shipping tab.'),
+                        'hint'       => $this->l('When active, the weight of a pack is the sum of the weights of its items plus the packaging weight of the pack, and is updated whenever an item changes. A pack can still be set to a manual weight on its Shipping tab. Turning this on immediately replaces the weight of all packs that are not set to manual.'),
                         'validation' => 'isBool',
                         'cast'       => 'intval',
                         'required'   => false,
@@ -316,7 +316,7 @@ class AdminPPreferencesControllerCore extends AdminController
                     ],
                     Configuration::PACK_CALCULATE_WHOLESALE_PRICE => [
                         'title'      => $this->l('Calculate pack wholesale price from its items'),
-                        'hint'       => $this->l('When active, the wholesale price of a pack is the sum of the wholesale prices of its items, and is updated whenever an item changes. A pack can still be set to a manual wholesale price on its Prices tab.'),
+                        'hint'       => $this->l('When active, the wholesale price of a pack is the sum of the wholesale prices of its items, and is updated whenever an item changes. A pack can still be set to a manual wholesale price on its Prices tab. Turning this on immediately replaces the wholesale price of all packs that are not set to manual.'),
                         'validation' => 'isBool',
                         'cast'       => 'intval',
                         'required'   => false,

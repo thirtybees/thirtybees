@@ -303,6 +303,7 @@ class CombinationCore extends ObjectModel
         $this->deleteFromSupplier($this->id_product);
         Product::updateDefaultAttribute($this->id_product);
         Tools::clearColorListCache((int) $this->id_product);
+        Pack::refreshCalculatedValues((int) $this->id_product);
 
         return true;
     }
@@ -444,6 +445,8 @@ class CombinationCore extends ObjectModel
                 $result = $conn->insert('product_attribute_combination', $sqlValues);
             }
         }
+        // pack items can depend on the attributes of the pack combination
+        Pack::refreshCalculatedValues((int) $this->id_product);
 
         return $result;
     }

@@ -156,6 +156,7 @@
                 <span class="help-block">
                     {l s='Overrides the wholesale price from the \'Prices\' tab.'}
                     {l s='Leave blank if the price does not change.'}
+                    {if !empty($calculatedPackWholesalePrice)}<br>{l s='This is a pack with a calculated wholesale price: the value is replaced by the total of the pack items. Set the pack to manual on the Prices tab to enter it yourself.'}{/if}
                 </span>
 			</div>
 
@@ -261,6 +262,7 @@
 						</div>
 					</div>
 				</div>
+				{if !empty($calculatedPackWeight)}<p class="help-block">{l s='This is a pack with a calculated weight: the value is replaced by the total of the pack items. Set the pack to manual on the Shipping tab to enter it yourself.'}</p>{/if}
 			</div>
 		</div>
 
