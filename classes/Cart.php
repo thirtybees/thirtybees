@@ -1732,7 +1732,7 @@ class CartCore extends ObjectModel
         Hook::triggerEvent(
             'actionFilterDeliveryOptionList',
             [
-                'delivery_option_list' => &$delivery_option_list,
+                'delivery_option_list' => &$deliveryOptionList,
                 'cart' => $this,
             ]
         );
@@ -2342,6 +2342,25 @@ class CartCore extends ObjectModel
 
                 return false;
             }
+        }
+
+        // Modules can change the price, or set it to false when the carrier can't take the products.
+        // Like the carrier's own prices, it is in the currency of the cart, and with tax when the carrier's prices are.
+        Hook::triggerEvent(
+            'actionCartPackageShippingCost',
+            [
+                'cart' => $this,
+                'carrier' => $carrier,
+                'products' => $products,
+                'id_zone' => (int) $idZone,
+                'carrier_tax_rate' => (float) $carrierTax,
+                'shipping_cost' => &$shippingCost,
+            ]
+        );
+        if ($shippingCost === false) {
+            Cache::store($cacheId, false);
+
+            return false;
         }
 
         $shippingCost = $this->adjustShippingCostWithTax($useTax, $carrier->prices_with_tax, $carrierTax, $shippingCost);
