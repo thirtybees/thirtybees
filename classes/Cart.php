@@ -103,6 +103,11 @@ class CartCore extends ObjectModel
     protected static $_totalWeight = [];
 
     /**
+     * @var float[] $_totalVolume
+     */
+    protected static $_totalVolume = [];
+
+    /**
      * @var Carrier[]
      */
     protected static $_carriers = [];
@@ -2565,7 +2570,11 @@ class CartCore extends ObjectModel
     public function getVolume(?array $products = null): float
     {
         if (is_null($products)) {
-            $products = $this->getProducts();
+            if (!isset(static::$_totalVolume[$this->id])) {
+                static::$_totalVolume[$this->id] = $this->getVolume($this->getProducts());
+            }
+
+            return static::$_totalVolume[$this->id];
         }
 
         $lines = [];
@@ -3038,6 +3047,7 @@ class CartCore extends ObjectModel
         if (isset(static::$_totalWeight[$this->id])) {
             unset(static::$_totalWeight[$this->id]);
         }
+        unset(static::$_totalVolume[$this->id]);
 
         $this->_products = null;
         $return = parent::update($nullValues);
@@ -3411,6 +3421,7 @@ class CartCore extends ObjectModel
         if (isset(static::$_totalWeight[$this->id])) {
             unset(static::$_totalWeight[$this->id]);
         }
+        unset(static::$_totalVolume[$this->id]);
 
         Hook::triggerEvent(
             'actionBeforeCartUpdateQty',
@@ -3573,6 +3584,7 @@ class CartCore extends ObjectModel
         if (isset(static::$_totalWeight[$this->id])) {
             unset(static::$_totalWeight[$this->id]);
         }
+        unset(static::$_totalVolume[$this->id]);
 
         $readConn = Db::readOnly();
         if ((int) $idCustomization) {

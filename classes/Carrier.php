@@ -708,7 +708,6 @@ class CarrierCore extends ObjectModel implements InitializationCallback
         }
 
         $productWeight = $product->getWeight($combinationId);
-        $cartVolume = null;
         $productVolume = null;
 
         foreach ($carrierList as $key => $idCarrier) {
@@ -746,17 +745,18 @@ class CarrierCore extends ObjectModel implements InitializationCallback
             $carrierCartWeight = $cartWeight;
             $carrierProductWeight = $productWeight;
             if ((int) $carrier->volumetric_divisor > 0) {
-                if ($cartVolume === null) {
-                    $cartVolume = $cart->getVolume();
-                    $productVolume = Product::getTotalVolume([[
-                        'id_product'           => (int) $product->id,
-                        'id_product_attribute' => (int) $combinationId ?: (int) $product->getDefaultIdProductAttribute(),
-                        'quantity'             => 1,
-                    ]], (int) $cart->id_shop);
-                }
                 $divisor = (int) $carrier->volumetric_divisor;
-                $carrierCartWeight = max($cartWeight, static::getWeightOfVolume($cartVolume, $divisor));
-                $carrierProductWeight = max($productWeight, static::getWeightOfVolume($productVolume, $divisor));
+                $carrierCartWeight = max($cartWeight, static::getWeightOfVolume($cart->getVolume(), $divisor));
+                if ($carrier->max_weight > 0) {
+                    if ($productVolume === null) {
+                        $productVolume = Product::getTotalVolume([[
+                            'id_product'           => (int) $product->id,
+                            'id_product_attribute' => (int) $combinationId ?: (int) $product->getDefaultIdProductAttribute(),
+                            'quantity'             => 1,
+                        ]], (int) $cart->id_shop);
+                    }
+                    $carrierProductWeight = max($productWeight, static::getWeightOfVolume($productVolume, $divisor));
+                }
             }
 
             if ($carrier->min_weight > 0 && $carrierCartWeight < $carrier->min_weight) {

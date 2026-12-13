@@ -321,7 +321,7 @@
 {if isset($packWeight)}
 <script>
 	$('.copy-weight').on('click', function() {
-		$('#weight').val("{$packWeight|floatval}");
+		$('#weight').val("{$packWeight|floatval}").trigger('change');
 		event.stopPropagation();
 		event.preventDefault();
 	});

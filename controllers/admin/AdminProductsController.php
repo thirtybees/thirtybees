@@ -4932,12 +4932,13 @@ class AdminProductsControllerCore extends AdminController
                 'countries'                 => Country::getCountries($this->context->language->id),
             ]
         );
+        $volumetricDivisors = $this->getVolumetricDivisors();
         $data->assign([
-            'volumetricDivisors' => $this->getVolumetricDivisors(),
-            'usesVolumetricWeight' => (bool)array_filter(array_column($this->getVolumetricDivisors(), 'divisor')),
-            'volumetricFactor'   => Carrier::getVolumetricFactor(),
-            'volumeFactor'       => Product::getVolumeFactor(),
-            'packVolume'         => $this->getPackVolume((int)$obj->id),
+            'volumetricDivisors'   => $volumetricDivisors,
+            'usesVolumetricWeight' => (bool)array_filter(array_column($volumetricDivisors, 'divisor')),
+            'volumetricFactor'     => Carrier::getVolumetricFactor(),
+            'volumeFactor'         => Product::getVolumeFactor(),
+            'packVolume'           => $this->getPackVolume((int)$obj->id),
         ]);
         $productId = (int)$obj->id;
         $pack = Pack::getProductLevelPack($productId);
@@ -4987,7 +4988,11 @@ class AdminProductsControllerCore extends AdminController
         $volumes = Product::getVolumes($pack->getItemLines(Pack::PRODUCT_LEVEL_PACK), (int)$this->context->shop->id, false);
         $missing = [];
         foreach (array_values($pack->getPackItems()) as $index => $item) {
-            if (! $volumes[$index] && ! (new Product($item->getProductId()))->is_virtual) {
+            // the size of a virtual combination is only known for a combination of the pack
+            if (! $volumes[$index]
+                && $item->getCombinationId() !== Pack::VIRTUAL_PRODUCT_ATTRIBUTE
+                && ! (new Product($item->getProductId()))->is_virtual
+            ) {
                 $missing[] = $item->getName((int)$this->context->language->id);
             }
         }

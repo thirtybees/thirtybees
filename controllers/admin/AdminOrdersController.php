@@ -929,7 +929,7 @@ class AdminOrdersControllerCore extends AdminController
                         }
                     }
 
-                    $this->updateOrderCarrierWeight($order);
+                    $this->updateOrderCarrierWeight($order, false);
 
                     if ($amount >= 0) {
                         if (!OrderSlip::create(
@@ -1154,11 +1154,12 @@ class AdminOrdersControllerCore extends AdminController
 
                                 // Delete product
                                 $orderDetail = new OrderDetail((int) $idOrderDetail);
+                                $quantityBefore = (int) $orderDetail->product_quantity;
                                 if (!$order->deleteProduct($order, $orderDetail, $qtyCancelProduct)) {
                                     $this->errors[] = Tools::displayError('An error occurred while attempting to delete the product.').' <span class="bold">'.$orderDetail->product_name.'</span>';
                                 }
                                 // Update weight SUM
-                                $this->updateOrderCarrierWeight($order);
+                                $this->updateOrderCarrierWeight($order, (int) $orderDetail->product_quantity !== $quantityBefore);
 
                                 if (Configuration::get('PS_ADVANCED_STOCK_MANAGEMENT') && StockAvailable::dependsOnStock($orderDetail->product_id)) {
                                     StockAvailable::synchronize($orderDetail->product_id);
@@ -3427,14 +3428,18 @@ class AdminOrdersControllerCore extends AdminController
     /**
      * Updates order carrier weight, if exists
      *
+     * The volumetric weight is based on the current product dimensions, so for a carrier with a
+     * volumetric divisor the stored weight is kept when the ordered quantities did not change.
+     *
      * @param Order $order
+     * @param bool $quantityChanged false when products were refunded or returned, but not removed from the order
      *
      * @return bool
      *
      * @throws PrestaShopDatabaseException
      * @throws PrestaShopException
      */
-    protected function updateOrderCarrierWeight(Order $order)
+    protected function updateOrderCarrierWeight(Order $order, bool $quantityChanged = true)
     {
         $idOrderCarrier = (int)$order->getIdOrderCarrier();
         if ($idOrderCarrier) {
@@ -3443,6 +3448,9 @@ class AdminOrdersControllerCore extends AdminController
                 $weight = (float)$order->getTotalWeight();
                 $carrier = new Carrier((int)$orderCarrier->id_carrier);
                 if ((int)$carrier->volumetric_divisor > 0) {
+                    if (! $quantityChanged) {
+                        return true;
+                    }
                     // Keep the weight the carrier charges for
                     $lines = [];
                     foreach ($order->getProductsDetail() as $detail) {
