@@ -1732,7 +1732,7 @@ class CartCore extends ObjectModel
         Hook::triggerEvent(
             'actionFilterDeliveryOptionList',
             [
-                'delivery_option_list' => &$delivery_option_list,
+                'delivery_option_list' => &$deliveryOptionList,
                 'cart' => $this,
             ]
         );
