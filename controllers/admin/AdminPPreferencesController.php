@@ -324,16 +324,12 @@ class AdminPPreferencesControllerCore extends AdminController
                         'visibility' => Shop::CONTEXT_ALL,
                     ],
                 ],
-                'submit'  => ['title' => $this->l('Save')],
-                'buttons' => [
-                    [
-                        'title' => $this->l('Recalculate all packs now'),
-                        'name'  => 'submitRecalculatePacks',
-                        'type'  => 'submit',
-                        'class' => 'btn btn-default pull-right',
-                        'icon'  => 'process-icon-refresh',
-                    ],
-                ],
+                'bottom' => '<p class="help-block">'
+                    .$this->l('Packs are recalculated automatically. Only needed after products were changed outside thirty bees, for example directly in the database:')
+                    .' <button type="submit" name="submitRecalculatePacks" value="1" class="btn btn-link" style="padding:0;vertical-align:baseline">'
+                    .$this->l('Recalculate all packs')
+                    .'</button></p>',
+                'submit' => ['title' => $this->l('Save')],
             ],
         ];
     }
