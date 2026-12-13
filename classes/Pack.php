@@ -314,6 +314,29 @@ class PackCore
     }
 
     /**
+     * Returns the pack items as product lines, with virtual items resolved to the
+     * item combination that matches pack combination $packCombinationId
+     *
+     * @param int $packCombinationId
+     *
+     * @return array List of ['id_product' => int, 'id_product_attribute' => int, 'quantity' => int]
+     *
+     * @throws PrestaShopException
+     */
+    public function getItemLines(int $packCombinationId): array
+    {
+        $lines = [];
+        foreach ($this->getPackItems() as $item) {
+            $lines[] = [
+                'id_product'           => $item->getProductId(),
+                'id_product_attribute' => (int)$item->resolveCombinationId($packCombinationId),
+                'quantity'             => $item->getQuantity(),
+            ];
+        }
+        return $lines;
+    }
+
+    /**
      * @param int $productId
      *
      * @return Pack|null

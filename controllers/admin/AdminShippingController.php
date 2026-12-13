@@ -133,7 +133,7 @@ class AdminShippingControllerCore extends AdminController
                     Configuration::VOLUMETRIC_DIVISOR => [
                         'title'      => $this->l('Default volumetric weight divisor'),
                         'hint'       => $this->l('Volumetric weight = length x width x height (cm) / divisor (kg). 5000 is common for parcel carriers.'),
-                        'desc'       => $this->l('New carriers start with this divisor, and the product Shipping tab shows the volumetric weight for it. Each carrier can use its own divisor, or 0 to use the real weight only.'),
+                        'desc'       => $this->l('New carriers start with this divisor. Set to 0 to let them use the real weight only. Existing carriers keep their own divisor, which you can change in the carrier itself.'),
                         'validation' => 'isUnsignedInt',
                         'cast'       => 'intval',
                         'type'       => 'text',

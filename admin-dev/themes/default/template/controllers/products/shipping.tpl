@@ -77,6 +77,27 @@
 		</div>
 	</div>
 
+	<div class="form-group" id="product-volume" data-volume-factor="{$volumeFactor|floatval}" data-pack-volume="{if $packVolume}{$packVolume.volume|floatval}{else}0{/if}">
+		<label class="control-label col-lg-2 col-lg-offset-1">
+			<span class="label-tooltip" data-toggle="tooltip" title="{l s='Width x height x depth. A pack without dimensions of its own has the total volume of its items.'}">
+				{l s='Volume'}
+			</span>
+		</label>
+		<div class="col-lg-9">
+			<p class="form-control-static"><span class="product-volume-value"></span> dm&sup3;</p>
+			{if $packVolume}
+			<p class="help-block pack-volume-used">{l s='Total volume of the pack items. Enter the package width, height and depth above to use the size of the box instead.'}</p>
+			<p class="help-block pack-volume-unused">{l s='Size of the box. Total volume of the pack items: %.2f dm3.' sprintf=[$packVolume.volume]}</p>
+			{if $packVolume.missing}
+			<div class="alert alert-warning pack-volume-used">
+				{l s='These pack items have no dimensions, so the volume is too low:'}
+				{foreach $packVolume.missing as $itemName}{$itemName|escape:'html':'UTF-8'}{if !$itemName@last}, {/if}{/foreach}
+			</div>
+			{/if}
+			{/if}
+		</div>
+	</div>
+
 	{if $volumetricDivisors}
 	<div class="form-group">
 		<label class="control-label col-lg-2 col-lg-offset-1">
@@ -105,36 +126,41 @@
 					{/foreach}
 				</tbody>
 			</table>
-			<p class="help-block">{l s='For the product itself; combinations add their own dimension and weight impacts.'}</p>
+			<p class="help-block">{l s='For the product itself. The Combinations tab shows the weight and volume of every combination.'}</p>
 		</div>
 	</div>
+	{/if}
 	<script type="text/javascript">
 		$(function () {
+			var $volume = $('#product-volume');
 			var $table = $('#volumetric-weights');
+			var volumeFactor = parseFloat($volume.data('volume-factor'));
+			var packVolume = parseFloat($volume.data('pack-volume'));
 			var factor = parseFloat($table.data('factor'));
 			var unit = $table.data('unit');
 			function readNumber(id) {
 				var value = parseFloat(String($('#' + id).val()).replace(',', '.'));
-				return isNaN(value) ? 0 : value;
+				return isNaN(value) ? 0 : Math.max(0, value);
 			}
-			function refreshVolumetricWeights() {
-				var width = readNumber('width');
-				var height = readNumber('height');
-				var depth = readNumber('depth');
+			function refreshVolume() {
 				var weight = readNumber('weight');
+				var ownVolume = readNumber('width') * readNumber('height') * readNumber('depth') * volumeFactor;
+				var volume = ownVolume || packVolume;
+				$volume.find('.product-volume-value').text(volume.toFixed(2));
+				$volume.find('.pack-volume-used').toggle(!ownVolume);
+				$volume.find('.pack-volume-unused').toggle(!!ownVolume);
 				$table.find('tbody tr').each(function () {
-					var divisor = parseInt($(this).data('divisor'), 10);
-					var volumetric = (width > 0 && height > 0 && depth > 0) ? width * height * depth * factor / divisor : 0;
-					var charged = Math.max(weight, volumetric);
+					var volumetric = volume * factor / parseInt($(this).data('divisor'), 10);
 					$(this).find('.volumetric-weight').text(volumetric.toFixed(2) + ' ' + unit);
-					$(this).find('.charged-weight').html((volumetric > weight ? '<strong>' : '') + charged.toFixed(2) + ' ' + unit + (volumetric > weight ? '</strong>' : ''));
+					$(this).find('.charged-weight')
+						.text(Math.max(weight, volumetric).toFixed(2) + ' ' + unit)
+						.css('font-weight', volumetric > weight ? 'bold' : 'normal');
 				});
 			}
-			$('#width, #height, #depth, #weight').on('input change', refreshVolumetricWeights);
-			refreshVolumetricWeights();
+			$('#width, #height, #depth, #weight').on('input change', refreshVolume);
+			refreshVolume();
 		});
 	</script>
-	{/if}
 
 	<div class="form-group">
 		<div class="col-lg-1"><span class="pull-right">{include file="controllers/products/multishop/checkbox.tpl" field="additional_shipping_cost" type="default"}</span></div>

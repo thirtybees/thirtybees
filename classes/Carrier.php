@@ -708,6 +708,8 @@ class CarrierCore extends ObjectModel implements InitializationCallback
         }
 
         $productWeight = $product->getWeight($combinationId);
+        $cartVolume = null;
+        $productVolume = null;
 
         foreach ($carrierList as $key => $idCarrier) {
             $carrier = new Carrier($idCarrier);
@@ -744,15 +746,17 @@ class CarrierCore extends ObjectModel implements InitializationCallback
             $carrierCartWeight = $cartWeight;
             $carrierProductWeight = $productWeight;
             if ((int) $carrier->volumetric_divisor > 0) {
-                $carrierCartWeight = max($cartWeight, $cart->getVolumetricWeight($carrier));
-                $carrierProductWeight = max(
-                    $productWeight,
-                    $carrier->getVolumetricUnitWeight(
-                        $product->getWidth($combinationId),
-                        $product->getHeight($combinationId),
-                        $product->getDepth($combinationId)
-                    )
-                );
+                if ($cartVolume === null) {
+                    $cartVolume = $cart->getVolume();
+                    $productVolume = Product::getTotalVolume([[
+                        'id_product'           => (int) $product->id,
+                        'id_product_attribute' => (int) $combinationId ?: (int) $product->getDefaultIdProductAttribute(),
+                        'quantity'             => 1,
+                    ]], (int) $cart->id_shop);
+                }
+                $divisor = (int) $carrier->volumetric_divisor;
+                $carrierCartWeight = max($cartWeight, static::getWeightOfVolume($cartVolume, $divisor));
+                $carrierProductWeight = max($productWeight, static::getWeightOfVolume($productVolume, $divisor));
             }
 
             if ($carrier->min_weight > 0 && $carrierCartWeight < $carrier->min_weight) {
@@ -1408,89 +1412,9 @@ class CarrierCore extends ObjectModel implements InitializationCallback
     }
 
     /**
-     * Returns the volumetric weight of one item for this carrier
-     *
-     * Dimensions are in the shop dimension unit (PS_DIMENSION_UNIT: mm, cm or m,
-     * anything else is treated as cm). The result is in the shop weight unit
-     * (PS_WEIGHT_UNIT: g or kg, anything else is treated as kg).
-     *
-     * @param float $width
-     * @param float $height
-     * @param float $depth
-     *
-     * @return float Volumetric weight, 0 when this carrier has no volumetric divisor or a dimension is missing
-     *
-     * @throws PrestaShopException
-     */
-    public function getVolumetricUnitWeight(float $width, float $height, float $depth): float
-    {
-        return static::calculateVolumetricWeight($width, $height, $depth, (int) $this->volumetric_divisor);
-    }
-
-    /**
-     * Returns the volumetric weight of one item for divisor $divisor
-     *
-     * Dimensions are in the shop dimension unit, the result is in the shop weight unit,
-     * see getVolumetricFactor().
-     *
-     * @param float $width
-     * @param float $height
-     * @param float $depth
-     * @param int $divisor
-     *
-     * @return float Volumetric weight, 0 when the divisor is not set or a dimension is missing
-     *
-     * @throws PrestaShopException
-     */
-    public static function calculateVolumetricWeight(float $width, float $height, float $depth, int $divisor): float
-    {
-        if ($divisor <= 0 || $width <= 0 || $height <= 0 || $depth <= 0) {
-            return 0.0;
-        }
-        return $width * $height * $depth * static::getVolumetricFactor() / $divisor;
-    }
-
-    /**
-     * Returns the factor that turns width x height x depth / divisor into the shop weight unit
-     *
-     * The divisor is defined for centimeters and kilograms (cm3 / divisor = kg).
-     * PS_DIMENSION_UNIT mm, cm or m is supported, anything else is treated as cm.
-     * PS_WEIGHT_UNIT g or kg is supported, anything else is treated as kg.
-     *
-     * @return float
-     *
-     * @throws PrestaShopException
-     */
-    public static function getVolumetricFactor(): float
-    {
-        switch (strtolower(trim((string) Configuration::get('PS_DIMENSION_UNIT')))) {
-            case 'mm':
-                $toCentimeters = 0.1;
-                break;
-            case 'm':
-                $toCentimeters = 100.0;
-                break;
-            default:
-                $toCentimeters = 1.0;
-        }
-        $factor = $toCentimeters * $toCentimeters * $toCentimeters;
-        if (strtolower(trim((string) Configuration::get('PS_WEIGHT_UNIT'))) === 'g') {
-            $factor *= 1000.0;
-        }
-        return $factor;
-    }
-
-    /**
      * Returns the total volumetric weight of product lines for this carrier
      *
-     * Dimensions are read from the product, plus the combination impact, the
-     * same way Product::getWidth() and friends do. Virtual products and
-     * products with a missing dimension contribute nothing.
-     * The dimensions are read in two batched queries instead of Product::getWidth(),
-     * which loads a Product and a Combination per call; keep both in sync when the
-     * way combination dimensions are stored changes.
-     *
-     * @param array $lines List of ['id_product' => int, 'id_product_attribute' => int, 'quantity' => int|float]
+     * @param array $lines See Product::getVolumes()
      * @param int $idShop Shop to read the combination dimension impacts for
      *
      * @return float Total volumetric weight in the shop weight unit, 0 when this carrier has no volumetric divisor
@@ -1499,67 +1423,46 @@ class CarrierCore extends ObjectModel implements InitializationCallback
      */
     public function getVolumetricWeight(array $lines, int $idShop): float
     {
-        if ((int) $this->volumetric_divisor <= 0 || !$lines) {
+        $divisor = (int) $this->volumetric_divisor;
+        if ($divisor <= 0) {
             return 0.0;
         }
 
-        $productIds = [];
-        $combinationIds = [];
-        foreach ($lines as $line) {
-            $productIds[(int) $line['id_product']] = (int) $line['id_product'];
-            if (!empty($line['id_product_attribute'])) {
-                $combinationIds[(int) $line['id_product_attribute']] = (int) $line['id_product_attribute'];
-            }
+        return static::getWeightOfVolume(Product::getTotalVolume($lines, $idShop), $divisor);
+    }
+
+    /**
+     * Returns the volumetric weight of a volume
+     *
+     * @param float $volume Volume in dm3
+     * @param int $divisor
+     *
+     * @return float Volumetric weight in the shop weight unit, 0 when the divisor is not set
+     *
+     * @throws PrestaShopException
+     */
+    public static function getWeightOfVolume(float $volume, int $divisor): float
+    {
+        if ($divisor <= 0) {
+            return 0.0;
         }
 
-        $connection = Db::readOnly();
-        $products = [];
-        $rows = $connection->getArray(
-            (new DbQuery())
-                ->select('p.`id_product`, p.`width`, p.`height`, p.`depth`, p.`is_virtual`')
-                ->from('product', 'p')
-                ->where('p.`id_product` IN ('.implode(',', $productIds).')')
-        );
-        foreach ($rows as $row) {
-            $products[(int) $row['id_product']] = $row;
-        }
+        return round($volume * static::getVolumetricFactor() / $divisor, 6);
+    }
 
-        $combinations = [];
-        if ($combinationIds) {
-            $rows = $connection->getArray(
-                (new DbQuery())
-                    ->select('pa.`id_product_attribute`')
-                    ->select('IFNULL(pas.`width`, pa.`width`) AS `width`')
-                    ->select('IFNULL(pas.`height`, pa.`height`) AS `height`')
-                    ->select('IFNULL(pas.`depth`, pa.`depth`) AS `depth`')
-                    ->from('product_attribute', 'pa')
-                    ->leftJoin('product_attribute_shop', 'pas', 'pas.`id_product_attribute` = pa.`id_product_attribute` AND pas.`id_shop` = '.(int) $idShop)
-                    ->where('pa.`id_product_attribute` IN ('.implode(',', $combinationIds).')')
-            );
-            foreach ($rows as $row) {
-                $combinations[(int) $row['id_product_attribute']] = $row;
-            }
-        }
-
-        $totalWeight = 0.0;
-        foreach ($lines as $line) {
-            $idProduct = (int) $line['id_product'];
-            if (!isset($products[$idProduct]) || $products[$idProduct]['is_virtual']) {
-                continue;
-            }
-            $width = (float) $products[$idProduct]['width'];
-            $height = (float) $products[$idProduct]['height'];
-            $depth = (float) $products[$idProduct]['depth'];
-            $idCombination = (int) ($line['id_product_attribute'] ?? 0);
-            if ($idCombination && isset($combinations[$idCombination])) {
-                $width += (float) $combinations[$idCombination]['width'];
-                $height += (float) $combinations[$idCombination]['height'];
-                $depth += (float) $combinations[$idCombination]['depth'];
-            }
-            $totalWeight += $this->getVolumetricUnitWeight($width, $height, $depth) * (float) $line['quantity'];
-        }
-
-        return round($totalWeight, 6);
+    /**
+     * Returns the factor that turns dm3 / divisor into the shop weight unit
+     *
+     * The divisor is defined for centimeters and kilograms (cm3 / divisor = kg).
+     * PS_WEIGHT_UNIT g or kg is supported, anything else is treated as kg.
+     *
+     * @return float
+     *
+     * @throws PrestaShopException
+     */
+    public static function getVolumetricFactor(): float
+    {
+        return strtolower(trim((string) Configuration::get('PS_WEIGHT_UNIT'))) === 'g' ? 1000000.0 : 1000.0;
     }
 
     /**

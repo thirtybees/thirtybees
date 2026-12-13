@@ -8495,6 +8495,134 @@ class ProductCore extends ObjectModel implements InitializationCallback
     }
 
     /**
+     * Returns the total volume of product lines
+     *
+     * @param array $lines See getVolumes()
+     * @param int $shopId Shop to read the combination dimension impacts for
+     *
+     * @return float Volume in dm3
+     *
+     * @throws PrestaShopException
+     */
+    public static function getTotalVolume(array $lines, int $shopId): float
+    {
+        return (float)array_sum(static::getVolumes($lines, $shopId));
+    }
+
+    /**
+     * Returns the volume of every product line, quantity included
+     *
+     * The volume is width x height x depth of the product plus the combination impact,
+     * the same way getWidth() and friends do. A pack without dimensions of its own has
+     * the volume of its items. Virtual products, and products with a missing dimension,
+     * have no volume.
+     *
+     * The dimensions are read in two batched queries instead of getWidth(), which loads
+     * a Combination per call; keep both in sync when the way combination dimensions are
+     * stored changes.
+     *
+     * @param array $lines List of ['id_product' => int, 'id_product_attribute' => int, 'quantity' => int|float]
+     * @param int $shopId Shop to read the combination dimension impacts for
+     * @param bool $resolvePacks When false, packs are treated as normal products
+     *
+     * @return float[] Volume in dm3, with the keys of $lines
+     *
+     * @throws PrestaShopException
+     */
+    public static function getVolumes(array $lines, int $shopId, bool $resolvePacks = true): array
+    {
+        if (! $lines) {
+            return [];
+        }
+
+        $connection = Db::readOnly();
+        $productIds = array_unique(array_map('intval', array_column($lines, 'id_product')));
+        $products = [];
+        $rows = $connection->getArray(
+            (new DbQuery())
+                ->select('id_product, width, height, depth, is_virtual, cache_is_pack')
+                ->from('product')
+                ->where('id_product IN (' . implode(',', $productIds) . ')')
+        );
+        foreach ($rows as $row) {
+            $products[(int)$row['id_product']] = $row;
+        }
+
+        $combinations = [];
+        $combinationIds = array_filter(array_unique(array_map('intval', array_column($lines, 'id_product_attribute'))));
+        if ($combinationIds) {
+            $rows = $connection->getArray(
+                (new DbQuery())
+                    ->select('pa.id_product_attribute')
+                    ->select('IFNULL(pas.width, pa.width) AS width')
+                    ->select('IFNULL(pas.height, pa.height) AS height')
+                    ->select('IFNULL(pas.depth, pa.depth) AS depth')
+                    ->from('product_attribute', 'pa')
+                    ->leftJoin('product_attribute_shop', 'pas', 'pas.id_product_attribute = pa.id_product_attribute AND pas.id_shop = ' . $shopId)
+                    ->where('pa.id_product_attribute IN (' . implode(',', $combinationIds) . ')')
+            );
+            foreach ($rows as $row) {
+                $combinations[(int)$row['id_product_attribute']] = $row;
+            }
+        }
+
+        $volumes = [];
+        $itemLines = [];
+        $itemOwners = [];
+        $factor = static::getVolumeFactor();
+        foreach ($lines as $key => $line) {
+            $volumes[$key] = 0.0;
+            $product = $products[(int)$line['id_product']] ?? null;
+            if (! $product || $product['is_virtual']) {
+                continue;
+            }
+            $combinationId = (int)($line['id_product_attribute'] ?? 0);
+            $volume = $factor;
+            foreach (['width', 'height', 'depth'] as $dimension) {
+                $size = (float)$product[$dimension] + (float)($combinations[$combinationId][$dimension] ?? 0);
+                $volume *= max(0.0, $size);
+            }
+            $volumes[$key] = $volume * (float)$line['quantity'];
+
+            if (! $volume && $resolvePacks && $product['cache_is_pack']) {
+                $pack = Pack::getPack((int)$line['id_product'], $combinationId);
+                foreach ($pack ? $pack->getItemLines($combinationId) : [] as $itemLine) {
+                    $itemLine['quantity'] *= (float)$line['quantity'];
+                    $itemLines[] = $itemLine;
+                    $itemOwners[] = $key;
+                }
+            }
+        }
+
+        foreach (static::getVolumes($itemLines, $shopId, false) as $index => $volume) {
+            $volumes[$itemOwners[$index]] += $volume;
+        }
+
+        return $volumes;
+    }
+
+    /**
+     * Returns the factor that turns width x height x depth into dm3
+     *
+     * PS_DIMENSION_UNIT mm, cm or m is supported, anything else is treated as cm.
+     *
+     * @return float
+     *
+     * @throws PrestaShopException
+     */
+    public static function getVolumeFactor(): float
+    {
+        switch (strtolower(trim((string)Configuration::get('PS_DIMENSION_UNIT')))) {
+            case 'mm':
+                return 0.000001;
+            case 'm':
+                return 1000.0;
+            default:
+                return 0.001;
+        }
+    }
+
+    /**
      * Returns the available product quantity.
      * If combinations exist, sums only positive stocks (if $ignoreNegativeStocks is true).
      * Falls back to main product stock if no combinations are found.

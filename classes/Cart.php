@@ -2545,10 +2545,25 @@ class CartCore extends ObjectModel
      */
     public function getVolumetricWeight(Carrier $carrier, ?array $products = null): float
     {
-        if ((int) $carrier->volumetric_divisor <= 0) {
+        $divisor = (int) $carrier->volumetric_divisor;
+        if ($divisor <= 0) {
             return 0.0;
         }
 
+        return Carrier::getWeightOfVolume($this->getVolume($products), $divisor);
+    }
+
+    /**
+     * Return the volume of the cart
+     *
+     * @param array|null $products Product lines, null for the whole cart
+     *
+     * @return float Volume in dm3
+     *
+     * @throws PrestaShopException
+     */
+    public function getVolume(?array $products = null): float
+    {
         if (is_null($products)) {
             $products = $this->getProducts();
         }
@@ -2562,7 +2577,7 @@ class CartCore extends ObjectModel
             ];
         }
 
-        return $carrier->getVolumetricWeight($lines, (int) $this->id_shop);
+        return Product::getTotalVolume($lines, (int) $this->id_shop);
     }
 
     /**
