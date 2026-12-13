@@ -4934,6 +4934,7 @@ class AdminProductsControllerCore extends AdminController
         );
         $data->assign([
             'volumetricDivisors' => $this->getVolumetricDivisors(),
+            'usesVolumetricWeight' => (bool)array_filter(array_column($this->getVolumetricDivisors(), 'divisor')),
             'volumetricFactor'   => Carrier::getVolumetricFactor(),
             'volumeFactor'       => Product::getVolumeFactor(),
             'packVolume'         => $this->getPackVolume((int)$obj->id),
@@ -4947,10 +4948,10 @@ class AdminProductsControllerCore extends AdminController
     }
 
     /**
-     * Returns the volumetric weight divisors to show on the Shipping tab:
-     * the default divisor, followed by every carrier that uses its own divisor
+     * Returns the volumetric weight divisors to show on the product page:
+     * the default divisor when it is set, followed by every active carrier
      *
-     * @return array[] list of ['name' => string, 'divisor' => int, 'default' => bool]
+     * @return array[] list of ['name' => string, 'divisor' => int, 'default' => bool], divisor 0 means real weight only
      *
      * @throws PrestaShopException
      */
@@ -4961,11 +4962,9 @@ class AdminProductsControllerCore extends AdminController
         if ($defaultDivisor > 0) {
             $divisors[] = ['name' => $this->l('Default divisor'), 'divisor' => $defaultDivisor, 'default' => true];
         }
-        $carriers = Carrier::getCarriers((int)$this->context->language->id, false, false, false, null, Carrier::ALL_CARRIERS);
+        $carriers = Carrier::getCarriers((int)$this->context->language->id, true, false, false, null, Carrier::ALL_CARRIERS);
         foreach ($carriers as $carrier) {
-            if ((int)$carrier['volumetric_divisor'] > 0) {
-                $divisors[] = ['name' => $carrier['name'], 'divisor' => (int)$carrier['volumetric_divisor'], 'default' => false];
-            }
+            $divisors[] = ['name' => $carrier['name'], 'divisor' => (int)$carrier['volumetric_divisor'], 'default' => false];
         }
         return $divisors;
     }
@@ -5337,7 +5336,7 @@ class AdminProductsControllerCore extends AdminController
             'callback_object' => $this,
             'callback'        => 'renderCombinationWeight',
         ];
-        $divisors = array_unique(array_column($this->getVolumetricDivisors(), 'divisor'));
+        $divisors = array_unique(array_filter(array_column($this->getVolumetricDivisors(), 'divisor')));
         sort($divisors);
         if ($divisors) {
             $this->fields_list['volumetric_weight'] = [

@@ -98,18 +98,19 @@
 		</div>
 	</div>
 
-	{if $volumetricDivisors}
+	{if $usesVolumetricWeight}
 	<div class="form-group">
 		<label class="control-label col-lg-2 col-lg-offset-1">
-			<span class="label-tooltip" data-toggle="tooltip" title="{l s='Volumetric weight = length x width x height / divisor. A carrier with a divisor charges the higher of the real weight and the volumetric weight.'}">
-				{l s='Volumetric weight'}
+			<span class="label-tooltip" data-toggle="tooltip" title="{l s='Volumetric weight = length x width x height / divisor. A carrier with a divisor charges the higher of the real weight and the volumetric weight. A carrier without a divisor charges the real weight.'}">
+				{l s='Charged weight per carrier'}
 			</span>
 		</label>
-		<div class="col-lg-6">
+		<div class="col-lg-9">
 			<table class="table" id="volumetric-weights" data-factor="{$volumetricFactor|floatval}" data-unit="{$ps_weight_unit|escape:'html':'UTF-8'}">
 				<thead>
 					<tr>
 						<th>{l s='Carrier'}</th>
+						<th class="text-right">{l s='Real weight'}</th>
 						<th class="text-right">{l s='Divisor'}</th>
 						<th class="text-right">{l s='Volumetric weight'}</th>
 						<th class="text-right">{l s='Charged weight'}</th>
@@ -119,14 +120,15 @@
 					{foreach $volumetricDivisors as $volumetricDivisor}
 					<tr data-divisor="{$volumetricDivisor.divisor|intval}">
 						<td>{if $volumetricDivisor.default}<em>{$volumetricDivisor.name|escape:'html':'UTF-8'}</em>{else}{$volumetricDivisor.name|escape:'html':'UTF-8'}{/if}</td>
-						<td class="text-right">{$volumetricDivisor.divisor|intval}</td>
+						<td class="text-right real-weight"></td>
+						<td class="text-right">{if $volumetricDivisor.divisor}{$volumetricDivisor.divisor|intval}{else}-{/if}</td>
 						<td class="text-right volumetric-weight"></td>
 						<td class="text-right charged-weight"></td>
 					</tr>
 					{/foreach}
 				</tbody>
 			</table>
-			<p class="help-block">{l s='For the product itself. The Combinations tab shows the weight and volume of every combination.'}</p>
+			<p class="help-block">{l s='The higher of the real and the volumetric weight is charged. These are the weights of the product itself, the Combinations tab shows them for every combination.'}</p>
 		</div>
 	</div>
 	{/if}
@@ -150,11 +152,17 @@
 				$volume.find('.pack-volume-used').toggle(!ownVolume);
 				$volume.find('.pack-volume-unused').toggle(!!ownVolume);
 				$table.find('tbody tr').each(function () {
-					var volumetric = volume * factor / parseInt($(this).data('divisor'), 10);
-					$(this).find('.volumetric-weight').text(volumetric.toFixed(2) + ' ' + unit);
+					var divisor = parseInt($(this).data('divisor'), 10);
+					var volumetric = divisor ? volume * factor / divisor : 0;
+					$(this).find('.real-weight')
+						.text(weight.toFixed(2) + ' ' + unit)
+						.css('font-weight', volumetric > weight ? 'normal' : 'bold');
+					$(this).find('.volumetric-weight')
+						.text(divisor ? volumetric.toFixed(2) + ' ' + unit : '-')
+						.css('font-weight', volumetric > weight ? 'bold' : 'normal');
 					$(this).find('.charged-weight')
 						.text(Math.max(weight, volumetric).toFixed(2) + ' ' + unit)
-						.css('font-weight', volumetric > weight ? 'bold' : 'normal');
+						.css('font-weight', 'bold');
 				});
 			}
 			$('#width, #height, #depth, #weight').on('input change', refreshVolume);
