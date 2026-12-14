@@ -91,6 +91,9 @@ class OrderOpcControllerCore extends ParentOrderController
                                         ],
                                         $this->getFormatedSummaryDetail()
                                     );
+                                    $summary = $return['summary'];
+                                    $return['summary']['HOOK_SHOPPING_CART'] = Hook::displayHook('displayShoppingCartFooter', $summary);
+                                    $return['summary']['HOOK_SHOPPING_CART_EXTRA'] = Hook::displayHook('displayShoppingCart', $summary);
                                     Cart::addExtraCarriers($return);
                                     $this->ajaxDie(json_encode($return));
                                 } else {
