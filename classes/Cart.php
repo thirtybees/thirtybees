@@ -1260,6 +1260,65 @@ class CartCore extends ObjectModel
     }
 
     /**
+     * Returns the minimum purchase total (tax excl., in the currency of this cart) that applies to this cart
+     *
+     * @param bool $dontAutoSelectOptions only look at a carrier the customer really chose, see getDeliveryOption()
+     *
+     * @return float 0.0 if there is no minimum, or if this cart is exempt from it
+     *
+     * @throws PrestaShopException
+     */
+    public function getMinimalPurchase($dontAutoSelectOptions = false)
+    {
+        $minimalPurchase = (float) Configuration::get('PS_PURCHASE_MINIMUM');
+        if ($minimalPurchase <= 0.0
+            || (Configuration::get('PS_PURCHASE_MINIMUM_SKIP_VIRTUAL') && $this->isVirtualCart())
+            || $this->usesOnlyCarriersWithoutMinimalPurchase($dontAutoSelectOptions)
+        ) {
+            return 0.0;
+        }
+
+        return (float) Tools::convertPrice($minimalPurchase, Currency::getCurrencyInstance((int) $this->id_currency));
+    }
+
+    /**
+     * Returns true, if the products in this cart do not reach the minimum purchase total
+     *
+     * @return bool
+     *
+     * @throws PrestaShopException
+     */
+    public function isBelowMinimalPurchase()
+    {
+        return $this->getOrderTotal(false, static::ONLY_PRODUCTS) < $this->getMinimalPurchase();
+    }
+
+    /**
+     * Returns true, if every package of this cart is shipped by a carrier without minimum purchase total
+     *
+     * @param bool $dontAutoSelectOptions
+     *
+     * @return bool
+     *
+     * @throws PrestaShopException
+     */
+    protected function usesOnlyCarriersWithoutMinimalPurchase($dontAutoSelectOptions)
+    {
+        $exempt = array_column(Carrier::getCarriersWithoutMinimalPurchase(), 'id_carrier');
+        if (!$exempt) {
+            return false;
+        }
+
+        $used = [];
+        $deliveryOptionList = $this->getDeliveryOptionList();
+        foreach ($this->getDeliveryOption(null, $dontAutoSelectOptions, false) ?: [] as $idAddress => $key) {
+            $used = array_merge($used, array_keys($deliveryOptionList[$idAddress][$key]['carrier_list'] ?? []));
+        }
+
+        return $used && !array_diff($used, $exempt);
+    }
+
+    /**
      * Return shipping total for the cart
      *
      * @param array|null $deliveryOption Array of the delivery option for each address

@@ -83,6 +83,11 @@ class AdminOrderPreferencesControllerCore extends AdminController
             ];
         }
 
+        $carriers = [];
+        foreach (Carrier::getCarriers($this->context->language->id, false, false, false, null, Carrier::ALL_CARRIERS) as $carrier) {
+            $carriers[(int) $carrier['id_reference']] = $carrier['name'];
+        }
+
         $this->fields_options = [
             'general' => [
                 'title'  => $this->l('General'),
@@ -124,6 +129,20 @@ class AdminOrderPreferencesControllerCore extends AdminController
                         'validation' => 'isPrice',
                         'cast'       => 'priceval',
                         'type'       => 'price',
+                    ],
+                    'PS_PURCHASE_MINIMUM_SKIP_VIRTUAL'  => [
+                        'title'      => $this->l('No minimum for orders with only downloads'),
+                        'hint'       => $this->l('The minimum purchase total does not apply to a cart that contains only virtual products. In a mixed cart, virtual products count towards the total.'),
+                        'validation' => 'isBool',
+                        'cast'       => 'intval',
+                        'type'       => 'bool',
+                    ],
+                    'PS_PURCHASE_MINIMUM_SKIP_CARRIERS' => [
+                        'title'      => $this->l('No minimum for these carriers'),
+                        'hint'       => $this->l('The minimum purchase total does not apply when the customer chooses one of these carriers, for example pickup in store.'),
+                        'type'       => 'pick_list',
+                        'list'       => $carriers,
+                        'placeholder' => $this->l('Search and add a carrier'),
                     ],
                     'PS_ALLOW_MULTISHIPPING'         => [
                         'title'      => $this->l('Allow multishipping'),

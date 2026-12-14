@@ -974,6 +974,29 @@ class CarrierCore extends ObjectModel implements InitializationCallback
     }
 
     /**
+     * Returns the active carriers the minimum purchase total does not apply to
+     *
+     * The setting holds carrier references, because the id of a carrier changes each time it is edited.
+     *
+     * @return array[]
+     *
+     * @throws PrestaShopException
+     */
+    public static function getCarriersWithoutMinimalPurchase()
+    {
+        $references = array_filter(explode(',', (string) Configuration::get('PS_PURCHASE_MINIMUM_SKIP_CARRIERS')));
+        if (!$references) {
+            return [];
+        }
+
+        $carriers = static::getCarriers((int) Context::getContext()->language->id, true, false, false, null, static::ALL_CARRIERS);
+
+        return array_values(array_filter($carriers, function ($carrier) use ($references) {
+            return in_array($carrier['id_reference'], $references);
+        }));
+    }
+
+    /**
      * @return int
      *
      * @throws PrestaShopException
