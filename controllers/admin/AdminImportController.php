@@ -717,9 +717,13 @@ class AdminImportControllerCore extends AdminController
      * @param string $file
      *
      * @return string
+     * @throws PrestaShopException
      */
     public static function getPath($file = '')
     {
+        if ($file && str_contains($file, '..')) {
+            throw new PrestaShopException("Invalid file name '$file'");
+        }
         return _PS_ADMIN_DIR_.DIRECTORY_SEPARATOR.'import'.DIRECTORY_SEPARATOR.$file;
     }
 
@@ -1014,10 +1018,11 @@ class AdminImportControllerCore extends AdminController
 
         $extensions = $this->getFileExtensions();
 
-        $filesToImport = scandir(static::getPath());
+        $path = static::getPath();
+        $filesToImport = scandir($path);
         uasort($filesToImport, [static::class, 'usortFiles']);
         foreach ($filesToImport as $k => &$filename) {
-            if (is_dir(static::getPath().$filename)) {
+            if (is_dir($path.$filename)) {
                 unset($filesToImport[$k]);
             } else {
                 $info = pathinfo($filename);

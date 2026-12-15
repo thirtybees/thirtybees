@@ -235,6 +235,10 @@ class AdminLoginControllerCore extends AdminController
             $this->errors[] = Tools::displayError('Invalid password.');
         }
 
+        if (!count($this->errors) && LoginThrottle::isBlocked(LoginThrottle::CONTEXT_EMPLOYEE, $email)) {
+            $this->errors[] = Tools::displayError('Too many failed attempts. Please try again later.');
+        }
+
         if (!count($this->errors)) {
             // Find employee
             $this->context->employee = new Employee();
@@ -242,9 +246,11 @@ class AdminLoginControllerCore extends AdminController
             $employeeAssociatedShop = $this->context->employee->getAssociatedShops();
             if (!$isEmployeeLoaded
                 || (!$employeeAssociatedShop && !$this->context->employee->isSuperAdmin())) {
+                LoginThrottle::registerFailure(LoginThrottle::CONTEXT_EMPLOYEE, $email);
                 $this->errors[] = Tools::displayError('The employee does not exist, or the password provided is incorrect.');
                 $this->context->employee->logout();
             } else {
+                LoginThrottle::clearFailures(LoginThrottle::CONTEXT_EMPLOYEE, $email);
                 Logger::addLog(sprintf($this->l('Back Office connection from %s', 'AdminTab', false, false), Tools::getRemoteAddr()), 1, null, '', 0, true, (int) $this->context->employee->id);
 
                 // Update cookie
@@ -297,7 +303,10 @@ class AdminLoginControllerCore extends AdminController
             $email = trim(Tools::getValue('email_forgot'));
             if (!Validate::isEmail($email)) {
                 $this->errors[] = Tools::displayError('Invalid email address.');
+            } elseif (LoginThrottle::isBlocked(LoginThrottle::CONTEXT_PASSWORD, $email)) {
+                $this->errors[] = Tools::displayError('Too many requests. Please try again later.');
             } else {
+                LoginThrottle::registerFailure(LoginThrottle::CONTEXT_PASSWORD, $email);
                 $employeeExists = $employee->getByEmail($email);
                 if ($employeeExists) {
                     $nextEmailTime = strtotime($employee->last_passwd_gen.'+'.Configuration::get('PS_PASSWD_TIME_BACK').' minutes');

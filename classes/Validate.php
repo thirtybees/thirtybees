@@ -80,6 +80,11 @@ class ValidateCore
         if (! $email) {
             return false;
         }
+        // Quoted local parts, comments and whitespace are valid by RFC 5322, but
+        // they are not used by real mailboxes and are unsafe to print in HTML
+        if (preg_match('/[\s"<>()\\\\]/', $email)) {
+            return false;
+        }
         // Convert to IDN first if necessary
         if (mb_detect_encoding($email, 'UTF-8', true) && mb_strpos($email, '@') > -1) {
             // Convert to IDN

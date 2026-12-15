@@ -38,6 +38,7 @@ composer.dev.lock
 # Config
 
 /config/settings.inc.php
+/config/install_in_progress
 /config/settings.old.php
 /config/xml/*
 !/config/xml/themes/

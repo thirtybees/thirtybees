@@ -3603,6 +3603,7 @@ class CartCore extends ObjectModel
                 ->select('*')
                 ->from('customization')
                 ->where('`id_customization` = '.(int) $idCustomization)
+                ->where('`id_cart` = '.(int) $this->id)
         );
 
         if ($customization) {
@@ -3626,7 +3627,7 @@ class CartCore extends ObjectModel
                 ],
                 '`id_cart` = '.(int) $this->id.' AND `id_product` = '.(int) $idProduct.((int) $idProductAttribute ? ' AND `id_product_attribute` = '.(int) $idProductAttribute : '').' AND `id_address_delivery` = '.(int) $idAddressDelivery
             ) && $result;
-            $result = $conn->delete('customization', '`id_customization` = '.(int) $idCustomization) && $result;
+            $result = $conn->delete('customization', '`id_customization` = '.(int) $idCustomization.' AND `id_cart` = '.(int) $this->id) && $result;
         }
 
         return $result;
@@ -3712,10 +3713,11 @@ class CartCore extends ObjectModel
                     ->select('`quantity`')
                     ->from('customization')
                     ->where('`id_customization` = '.(int) $idCustomization)
+                    ->where('`id_cart` = '.(int) $this->id)
             );
 
             if ($operator === 'down' && ((int) $result - (int) $quantityChange) < 1) {
-                return $conn->delete('customization', '`id_customization` = '.(int) $idCustomization);
+                return $conn->delete('customization', '`id_customization` = '.(int) $idCustomization.' AND `id_cart` = '.(int) $this->id);
             }
 
             return $conn->update(
@@ -3725,7 +3727,7 @@ class CartCore extends ObjectModel
                     'id_address_delivery' => (int) $idAddressDelivery,
                     'in_cart'             => true,
                 ],
-                '`id_customization` = '.(int) $idCustomization
+                '`id_customization` = '.(int) $idCustomization.' AND `id_cart` = '.(int) $this->id
             );
         }
         // refresh cache of static::_products

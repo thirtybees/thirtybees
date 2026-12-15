@@ -252,6 +252,24 @@ abstract class ControllerCore
         if (!defined('_PS_BASE_URL_SSL_')) {
             define('_PS_BASE_URL_SSL_', Tools::getShopDomainSsl(true));
         }
+
+        if (!headers_sent()) {
+            foreach ($this->getSecurityHeaders() as $name => $value) {
+                header($name.': '.$value);
+            }
+        }
+    }
+
+    /**
+     * Returns HTTP security headers sent with every response of this controller
+     *
+     * @return string[] header name => value
+     */
+    protected function getSecurityHeaders()
+    {
+        return [
+            'Referrer-Policy' => 'strict-origin-when-cross-origin',
+        ];
     }
 
     /**

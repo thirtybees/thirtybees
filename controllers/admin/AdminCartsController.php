@@ -194,17 +194,19 @@ class AdminCartsControllerCore extends AdminController
 			    'icon' => 'process-icon-export',
 			];
 
-			$this->page_header_toolbar_btn['delete_empty_carts'] = [
-			    'href' => static::$currentIndex.'&delete_empty_carts&token='.$this->token,
-			    'desc' => $this->l('Delete empty carts', null, null, false),
-			    'icon' => 'process-icon-delete',
-			];
+			if ($this->hasDeletePermission()) {
+				$this->page_header_toolbar_btn['delete_empty_carts'] = [
+				    'href' => static::$currentIndex.'&delete_empty_carts&token='.$this->token,
+				    'desc' => $this->l('Delete empty carts', null, null, false),
+				    'icon' => 'process-icon-delete',
+				];
 
-			$this->page_header_toolbar_btn['delete_old_carts'] = [
-			    'href' => self::$currentIndex.'&deleteoldcarts&token='.$this->token,
-			    'desc' => $this->l(sprintf('Delete carts older than %d days', $cookieLifetimeDays), null, null, false),
-			    'icon' => 'process-icon-delete',
-			];
+				$this->page_header_toolbar_btn['delete_old_carts'] = [
+				    'href' => self::$currentIndex.'&deleteoldcarts&token='.$this->token,
+				    'desc' => $this->l(sprintf('Delete carts older than %d days', $cookieLifetimeDays), null, null, false),
+				    'icon' => 'process-icon-delete',
+				];
+			}
 		}
 
 		parent::initPageHeaderToolbar();
@@ -405,54 +407,61 @@ class AdminCartsControllerCore extends AdminController
         if ($this->hasEditPermission()) {
             $idCustomer = Tools::getIntValue('id_customer');
             $customer = new Customer((int) $idCustomer);
+            if (! Validate::isLoadedObject($customer)) {
+                throw new PrestaShopException("Customer with ID $idCustomer not found");
+            }
             $this->context->customer = $customer;
             $idCart = Tools::getIntValue('id_cart');
             if (!$idCart) {
                 $idCart = $customer->getLastCart(false);
             }
-            $this->context->cart = new Cart((int) $idCart);
+            $cart = new Cart((int) $idCart);
+            $this->context->cart = $cart;
 
-            if (!$this->context->cart->id) {
-                $this->context->cart->recyclable = 0;
-                $this->context->cart->gift = 0;
-            }
-
-            if (!$this->context->cart->id_customer) {
-                $this->context->cart->id_customer = $idCustomer;
-            }
-            if (Validate::isLoadedObject($this->context->cart) && $this->context->cart->OrderExists()) {
-                return;
-            }
-            if (!$this->context->cart->secure_key) {
-                $this->context->cart->secure_key = $this->context->customer->secure_key;
-            }
-            if (!$this->context->cart->id_shop) {
-                $this->context->cart->id_shop = (int) $this->context->shop->id;
-            }
-            if (!$this->context->cart->id_lang) {
-                $this->context->cart->id_lang = (($idLang = Tools::getIntValue('id_lang')) ? $idLang : Configuration::get('PS_LANG_DEFAULT'));
-            }
-            if (!$this->context->cart->id_currency) {
-                $this->context->cart->id_currency = (($idCurrency = Tools::getIntValue('id_currency')) ? $idCurrency : Configuration::get('PS_CURRENCY_DEFAULT'));
+            if (Validate::isLoadedObject($cart)) {
+                if ($cart->OrderExists()) {
+                    return;
+                }
+                if ((int)$cart->id_customer !== $idCustomer) {
+                    throw new PrestaShopException("Attempt to associate cart that belongs to different customer");
+                }
+            } else {
+                $cart->recyclable = 0;
+                $cart->gift = 0;
+                $cart->id_customer = $idCustomer;
             }
 
-            $addresses = $customer->getAddresses((int) $this->context->cart->id_lang);
+
+            if (!$cart->secure_key) {
+                $cart->secure_key = $this->context->customer->secure_key;
+            }
+            if (!$cart->id_shop) {
+                $cart->id_shop = (int) $this->context->shop->id;
+            }
+            if (!$cart->id_lang) {
+                $cart->id_lang = (($idLang = Tools::getIntValue('id_lang')) ? $idLang : Configuration::get('PS_LANG_DEFAULT'));
+            }
+            if (!$cart->id_currency) {
+                $cart->id_currency = (($idCurrency = Tools::getIntValue('id_currency')) ? $idCurrency : Configuration::get('PS_CURRENCY_DEFAULT'));
+            }
+
+            $addresses = $customer->getAddresses((int) $cart->id_lang);
             $idAddressDelivery = Tools::getIntValue('id_address_delivery');
             $idAddressInvoice = Tools::getIntValue('id_address_delivery');
 
-            if (!$this->context->cart->id_address_invoice && isset($addresses[0])) {
-                $this->context->cart->id_address_invoice = (int) $addresses[0]['id_address'];
-            } elseif ($idAddressInvoice) {
-                $this->context->cart->id_address_invoice = (int) $idAddressInvoice;
+            if (!$cart->id_address_invoice && isset($addresses[0])) {
+                $cart->id_address_invoice = (int) $addresses[0]['id_address'];
+            } elseif ($idAddressInvoice && $this->isCustomerAddress($idAddressInvoice, $addresses)) {
+                $cart->id_address_invoice = (int) $idAddressInvoice;
             }
-            if (!$this->context->cart->id_address_delivery && isset($addresses[0])) {
-                $this->context->cart->id_address_delivery = $addresses[0]['id_address'];
-            } elseif ($idAddressDelivery) {
-                $this->context->cart->id_address_delivery = (int) $idAddressDelivery;
+            if (!$cart->id_address_delivery && isset($addresses[0])) {
+                $cart->id_address_delivery = $addresses[0]['id_address'];
+            } elseif ($idAddressDelivery && $this->isCustomerAddress($idAddressDelivery, $addresses)) {
+                $cart->id_address_delivery = (int) $idAddressDelivery;
             }
-            $this->context->cart->setNoMultishipping();
-            $this->context->cart->save();
-            $currency = new Currency((int) $this->context->cart->id_currency);
+            $cart->setNoMultishipping();
+            $cart->save();
+            $currency = new Currency((int) $cart->id_currency);
             $this->context->currency = $currency;
         }
     }
@@ -1119,16 +1128,81 @@ class AdminCartsControllerCore extends AdminController
     }
 
     /**
+     * @return int[]
+     * @throws PrestaShopException
+     */
+    private function getCartDeletionShopIds()
+    {
+        return array_values(array_map('intval', array_filter(
+            Shop::getContextListShopID(),
+            [$this->context->employee, 'hasAuthOnShop']
+        )));
+    }
+
+    /**
+     * @return ObjectModel|false
+     * @throws PrestaShopException
+     */
+    public function processDelete()
+    {
+        if (!$this->hasDeletePermission()) {
+            $this->errors[] = Tools::displayError('You do not have permission to delete this.');
+            return false;
+        }
+
+        $cart = $this->loadObject();
+        if (!Validate::isLoadedObject($cart)) {
+            return false;
+        }
+        if (!in_array((int) $cart->id_shop, $this->getCartDeletionShopIds(), true)) {
+            $this->errors[] = Tools::displayError('You do not have permission to delete this.');
+            return false;
+        }
+
+        return parent::processDelete();
+    }
+
+    /**
+     * @return bool
+     * @throws PrestaShopException
+     */
+    protected function processBulkDelete()
+    {
+        if (!$this->hasDeletePermission()) {
+            $this->errors[] = Tools::displayError('You do not have permission to delete this.');
+            return false;
+        }
+
+        $shopIds = $this->getCartDeletionShopIds();
+        foreach ((array) $this->boxes as $id) {
+            $cart = new Cart((int) $id);
+            if (!Validate::isLoadedObject($cart) || !in_array((int) $cart->id_shop, $shopIds, true)) {
+                $this->errors[] = Tools::displayError('You do not have permission to delete this.');
+                return false;
+            }
+        }
+
+        return parent::processBulkDelete();
+    }
+
+    /**
      * Delete empty carts
      *
      * @throws PrestaShopException
      */
     public function processDeleteEmptyCarts()
     {
+		if (!$this->hasDeletePermission()) {
+			$this->errors[] = Tools::displayError('You do not have permission to delete this.');
+			return;
+		}
+
+		$shopIds = $this->getCartDeletionShopIds();
 		$sql = new DbQuery();
 		$sql->select('id_cart');
 		$sql->from('cart');
 		$sql->where('id_cart NOT IN (SELECT id_cart FROM '._DB_PREFIX_.'cart_product)');
+		$sql->where('id_shop IN ('.implode(', ', $shopIds ?: [0]).')');
 
 		$emptyCarts = Db::getInstance(_PS_USE_SQL_SLAVE_)->getArray($sql);
 
@@ -1136,7 +1210,7 @@ class AdminCartsControllerCore extends AdminController
 
 		foreach ($emptyCarts as $cart) {
 			$cartObj = new Cart((int)$cart['id_cart']);
-			if (Validate::isLoadedObject($cartObj)) {
+			if (Validate::isLoadedObject($cartObj) && in_array((int) $cartObj->id_shop, $shopIds, true)) {
 				if ($cartObj->delete()) {
 					$deletedCount++;
 				}
@@ -1157,6 +1231,12 @@ class AdminCartsControllerCore extends AdminController
 	 */
 	protected function processDeleteOldCarts()
 	{
+		if (!$this->hasDeletePermission()) {
+			$this->errors[] = Tools::displayError('You do not have permission to delete this.');
+			return;
+		}
+
+		$shopIds = $this->getCartDeletionShopIds();
 		// Get the cookie lifetime setting in hours
 		$cookieLifetimeHours = (int) Configuration::get('PS_COOKIE_LIFETIME_FO');
 
@@ -1171,6 +1251,7 @@ class AdminCartsControllerCore extends AdminController
 		$sql->select('id_cart');
 		$sql->from('cart');
 		$sql->where('date_add < "'.pSQL($cutoffDate).'" AND id_cart NOT IN (SELECT id_cart FROM '._DB_PREFIX_.'orders)');
+		$sql->where('id_shop IN ('.implode(', ', $shopIds ?: [0]).')');
 
 		$oldCarts = Db::getInstance(_PS_USE_SQL_SLAVE_)->getArray($sql);
 
@@ -1178,7 +1259,7 @@ class AdminCartsControllerCore extends AdminController
 
 		foreach ($oldCarts as $cart) {
 			$cartObj = new Cart((int)$cart['id_cart']);
-			if (Validate::isLoadedObject($cartObj)) {
+			if (Validate::isLoadedObject($cartObj) && in_array((int) $cartObj->id_shop, $shopIds, true)) {
 				if ($cartObj->delete()) {
 					$deletedCount++;
 				}
@@ -1199,16 +1280,38 @@ class AdminCartsControllerCore extends AdminController
      */
     public function postProcess()
     {
-		if (Tools::isSubmit('delete_empty_carts')) {
-			$this->processDeleteEmptyCarts();
-            $this->redirect_after = Context::getContext()->link->getAdminLink('AdminCarts');
-		}
+		$deleteEmpty = Tools::isSubmit('delete_empty_carts');
+		$deleteOld = Tools::isSubmit('deleteoldcarts');
+		if (($deleteEmpty || $deleteOld) && !$this->hasDeletePermission()) {
+			$this->errors[] = Tools::displayError('You do not have permission to delete this.');
+		} else {
+			if ($deleteEmpty) {
+				$this->processDeleteEmptyCarts();
+                $this->redirect_after = Context::getContext()->link->getAdminLink('AdminCarts');
+			}
 
-		if (Tools::isSubmit('deleteoldcarts')) {
-			$this->processDeleteOldCarts();
-            $this->redirect_after = Context::getContext()->link->getAdminLink('AdminCarts');
+			if ($deleteOld) {
+				$this->processDeleteOldCarts();
+                $this->redirect_after = Context::getContext()->link->getAdminLink('AdminCarts');
+			}
 		}
 
 		parent::postProcess();
 	}
+
+    /**
+     * @param int $addressId
+     * @param array $addresses
+     * @return bool
+     */
+    protected function isCustomerAddress(int $addressId, array $addresses): bool
+    {
+        foreach ($addresses as $address) {
+            $addrId = (int)$address['id_address'];
+            if ($addrId === $addressId) {
+                return true;
+            }
+        }
+        return false;
+    }
 }

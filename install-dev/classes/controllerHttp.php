@@ -31,6 +31,18 @@
  */
 abstract class InstallControllerHttp
 {
+    const SETTINGS_FILE = 'config/settings.inc.php';
+
+    /**
+     * File that keeps the installer available while an installation runs
+     */
+    const INSTALL_IN_PROGRESS_FILE = 'config/install_in_progress';
+
+    /**
+     * Maximum duration of an installation, in seconds
+     */
+    const INSTALL_IN_PROGRESS_VALIDITY = 86400;
+
     /**
      * @var string[] List of installer steps
      */
@@ -123,6 +135,94 @@ abstract class InstallControllerHttp
     }
 
     /**
+     * Returns true when config/settings.inc.php points to a working database
+     * with thirty bees tables, unless an installation was started by this
+     * installer recently.
+     *
+     * @return bool
+     */
+    public static function isShopInstalled()
+    {
+        $settingsFile = _PS_ROOT_DIR_.'/'.static::SETTINGS_FILE;
+        if (!file_exists($settingsFile)) {
+            return false;
+        }
+        if (static::isInstallationInProgress()) {
+            return false;
+        }
+
+        require_once $settingsFile;
+        if (!defined('_DB_SERVER_') || !defined('_DB_USER_') || !defined('_DB_PASSWD_') || !defined('_DB_NAME_') || !defined('_DB_PREFIX_')) {
+            return false;
+        }
+        if (Db::checkConnection(_DB_SERVER_, _DB_USER_, _DB_PASSWD_, _DB_NAME_) !== 0) {
+            return false;
+        }
+        $conn = Db::createInstance(_DB_SERVER_, _DB_USER_, _DB_PASSWD_, _DB_NAME_);
+        $tables = $conn->executeS('SHOW TABLES LIKE \''.pSQL(addcslashes(_DB_PREFIX_.'configuration', '%_')).'\'');
+
+        return !empty($tables);
+    }
+
+    /**
+     * @return bool
+     */
+    public static function isInstallationInProgress()
+    {
+        $file = _PS_ROOT_DIR_.'/'.static::INSTALL_IN_PROGRESS_FILE;
+
+        return file_exists($file) && filemtime($file) > time() - static::INSTALL_IN_PROGRESS_VALIDITY;
+    }
+
+    /**
+     * Marks the start of an installation, the installer stays available
+     * until the installation finishes or the marker expires
+     *
+     * @return void
+     *
+     * @throws PrestashopInstallerException
+     */
+    public static function startInstallation()
+    {
+        if (!@file_put_contents(_PS_ROOT_DIR_.'/'.static::INSTALL_IN_PROGRESS_FILE, date('Y-m-d H:i:s'))) {
+            throw new PrestashopInstallerException(InstallLanguages::getInstance()->l('Cannot write file %s (check permissions)', static::INSTALL_IN_PROGRESS_FILE));
+        }
+    }
+
+    /**
+     * @return void
+     *
+     * @throws PrestashopInstallerException
+     */
+    public static function finishInstallation()
+    {
+        $file = _PS_ROOT_DIR_.'/'.static::INSTALL_IN_PROGRESS_FILE;
+        if (file_exists($file) && !@unlink($file)) {
+            throw new PrestashopInstallerException(InstallLanguages::getInstance()->l('Cannot delete file %s, please delete it manually', static::INSTALL_IN_PROGRESS_FILE));
+        }
+    }
+
+    /**
+     * Refuses to run the installer on an installed shop
+     *
+     * @return void
+     */
+    protected static function displayAlreadyInstalled()
+    {
+        $language = InstallLanguages::getInstance();
+        $detectLanguage = $language->detectLanguage();
+        $lang = isset($detectLanguage['primarytag']) ? $detectLanguage['primarytag'] : false;
+        $language->setLanguage(in_array($lang, $language->getIsoList()) ? $lang : InstallLanguages::DEFAULT_ISO);
+        $errors = [
+            $language->l('thirty bees is already installed. Please delete the install folder.'),
+            $language->l('To install again, delete the file %s first.', static::SETTINGS_FILE),
+        ];
+        http_response_code(403);
+        include _TB_INSTALL_PATH_.'theme/views/errors.phtml';
+        exit;
+    }
+
+    /**
      * @throws PrestashopInstallerException
      * @throws PrestaShopException
      */
@@ -130,6 +230,10 @@ abstract class InstallControllerHttp
     {
         // catch and report all fatal errors
         register_shutdown_function([__CLASS__, 'shutdownHandler']);
+
+        if (static::isShopInstalled()) {
+            static::displayAlreadyInstalled();
+        }
 
         $session = InstallSession::getInstance();
         if (!$session->lastStep || $session->lastStep == 'welcome') {

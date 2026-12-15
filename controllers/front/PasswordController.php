@@ -58,31 +58,33 @@ class PasswordControllerCore extends FrontController
         if (Tools::isSubmit('email')) {
             if (!($email = trim(Tools::getValue('email'))) || !Validate::isEmail($email)) {
                 $this->errors[] = Tools::displayError('Invalid email address.');
+            } elseif (LoginThrottle::isBlocked(LoginThrottle::CONTEXT_PASSWORD, $email)) {
+                $this->errors[] = Tools::displayError('Too many requests. Please try again later.');
             } else {
+                LoginThrottle::registerFailure(LoginThrottle::CONTEXT_PASSWORD, $email);
                 $customer = new Customer();
                 $customer->getByemail($email);
-                if (!Validate::isLoadedObject($customer)) {
-                    $this->errors[] = Tools::displayError('There is no account registered for this email address.');
-                } elseif (!$customer->active) {
-                    $this->errors[] = Tools::displayError('You cannot regenerate the password for this account.');
-                } elseif ((strtotime($customer->last_passwd_gen.'+'.($minTime = (int) Configuration::get('PS_PASSWD_TIME_FRONT')).' minutes') - time()) > 0) {
-                    $this->errors[] = sprintf(Tools::displayError('You can regenerate your password only every %d minute(s)'), (int) $minTime);
-                } else {
-                    $url = $this->context->link->getPageLink('password', true, null, 'token='.$customer->secure_key.'&id_customer='.(int) $customer->id);
+                // The answer is the same whether an account exists for this address or not
+                if (Validate::isLoadedObject($customer)
+                    && $customer->active
+                    && (strtotime($customer->last_passwd_gen.'+'.(int) Configuration::get('PS_PASSWD_TIME_FRONT').' minutes') - time()) <= 0
+                ) {
+                    $url = $this->context->link->getPageLink('password', true, null, 'token='.$customer->getPasswordResetToken().'&id_customer='.(int) $customer->id);
                     $mailParams = [
                         '{email}'     => $customer->email,
                         '{lastname}'  => $customer->lastname,
                         '{firstname}' => $customer->firstname,
                         '{url}'       => $url,
                     ];
-                    if (Mail::Send($this->context->language->id, 'password_query', Mail::l('Password query confirmation'), $mailParams, $customer->email, $customer->firstname.' '.$customer->lastname)) {
-                        $this->context->smarty->assign([
-                            'confirmation' => 2,
-                            'customer_email' => $customer->email
-                        ]);
-                    } else {
+                    if (!Mail::Send($this->context->language->id, 'password_query', Mail::l('Password query confirmation'), $mailParams, $customer->email, $customer->firstname.' '.$customer->lastname)) {
                         $this->errors[] = Tools::displayError('An error occurred while sending the email.');
                     }
+                }
+                if (!$this->errors) {
+                    $this->context->smarty->assign([
+                        'confirmation' => 2,
+                        'customer_email' => $email
+                    ]);
                 }
             }
             if ($this->ajax) {
@@ -124,7 +126,10 @@ class PasswordControllerCore extends FrontController
     {
         parent::initContent();
         if ($customer = $this->getCustomer()) {
-            $this->context->smarty->assign(['customer' => $customer]);
+            $this->context->smarty->assign([
+                'customer' => $customer,
+                'password_reset_token' => static::getPendingResetToken((int) $customer->id),
+            ]);
             $this->setTemplate(_PS_THEME_DIR_.'password-set.tpl');
         } else {
             $this->setTemplate(_PS_THEME_DIR_.'password.tpl');
@@ -143,6 +148,7 @@ class PasswordControllerCore extends FrontController
         $customer->passwd = Tools::hash($password);
         $customer->last_passwd_gen = date('Y-m-d H:i:s', time());
         if ($customer->update()) {
+            static::forgetPendingResetToken();
             Hook::triggerEvent('actionPasswordRenew', [
                 'customer' => $customer,
                 'password' => $password
@@ -184,19 +190,69 @@ class PasswordControllerCore extends FrontController
         $idCustomer = Tools::getIntValue('id_customer');
         if ($token && $idCustomer) {
             $customer = new Customer($idCustomer);
-            if (Validate::isLoadedObject($customer) && $customer->secure_key === $token) {
-                if (!$customer->active) {
-                    throw new PrestaShopException(Tools::displayError('You cannot regenerate the password for this account.'));
+            if (Validate::isLoadedObject($customer) && !$customer->isGuest()) {
+                if (!$customer->isValidPasswordResetToken($token)) {
+                    // The password form may post back a different value; the
+                    // token from the emailed link is kept in the cookie.
+                    $token = static::getPendingResetToken((int) $customer->id);
                 }
-                return $customer;
-            } else {
-                throw new PrestaShopException(Tools::displayError('We cannot regenerate your password with the data you\'ve submitted.'));
+                if ($customer->isValidPasswordResetToken($token)) {
+                    if (!$customer->active) {
+                        throw new PrestaShopException(Tools::displayError('You cannot regenerate the password for this account.'));
+                    }
+                    static::rememberPendingResetToken((int) $customer->id, $token);
+                    return $customer;
+                }
             }
+            throw new PrestaShopException(Tools::displayError('We cannot regenerate your password with the data you\'ve submitted.'));
         }
         if ($token || $idCustomer) {
             throw new PrestaShopException(Tools::displayError('We cannot regenerate your password with the data you\'ve submitted.'));
         }
         return false;
+    }
+
+    /**
+     * Returns the password reset token stored in the cookie for given customer
+     *
+     * @param int $idCustomer
+     *
+     * @return string
+     */
+    protected static function getPendingResetToken($idCustomer)
+    {
+        $cookie = Context::getContext()->cookie;
+        if ($cookie && isset($cookie->password_reset_token)) {
+            $parts = explode('|', (string) $cookie->password_reset_token, 2);
+            if (count($parts) === 2 && (int) $parts[0] === (int) $idCustomer) {
+                return $parts[1];
+            }
+        }
+
+        return '';
+    }
+
+    /**
+     * @param int $idCustomer
+     * @param string $token
+     */
+    protected static function rememberPendingResetToken($idCustomer, $token)
+    {
+        $cookie = Context::getContext()->cookie;
+        if ($cookie) {
+            $cookie->password_reset_token = (int) $idCustomer.'|'.$token;
+        }
+    }
+
+    /**
+     * @return void
+     */
+    protected static function forgetPendingResetToken()
+    {
+        $cookie = Context::getContext()->cookie;
+        if ($cookie && isset($cookie->password_reset_token)) {
+            unset($cookie->password_reset_token);
+        }
     }
 
 }

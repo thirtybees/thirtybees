@@ -46,7 +46,7 @@
 				</a>
 			</div>
 			<input type="hidden" name="id_customer" value="{$customer->id}" />
-			<input type="hidden" name="email" value="{$customer->email}" />
+			<input type="hidden" name="email" value="{$customer->email|escape:'html':'UTF-8'}" />
 		{else}
 			<script type="text/javascript">
 			$('input[name=email]').live('blur', function(e)

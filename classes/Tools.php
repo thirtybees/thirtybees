@@ -1565,6 +1565,18 @@ class ToolsCore
     }
 
     /**
+     * Returns a bcrypt hash with the same cost as Tools::hash(), to verify a
+     * password against when an account does not exist. The result of that
+     * verification is never used.
+     *
+     * @return string
+     */
+    public static function getDummyPasswordHash()
+    {
+        return '$2y$10$ptaZInUJowbtLFZWER0pvumcsL.nqqgu/3SY6TX6Nk2cNzbmlGW9i';
+    }
+
+    /**
      * Encrypt data string
      *
      * @param string $data String to encrypt

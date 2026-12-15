@@ -34,7 +34,7 @@
 		<div class="panel">
 			<h3><i class="icon-user"></i> {l s='Customer information'}</h3>
 			{if $customer->id}
-				<a class="btn btn-default pull-right" href="mailto:{$customer->email}"><i class="icon-envelope"></i> {$customer->email}</a>
+				<a class="btn btn-default pull-right" href="mailto:{$customer->email|escape:'html':'UTF-8'}"><i class="icon-envelope"></i> {$customer->email|idnToUtf8|escape:'html':'UTF-8'}</a>
 				<h2>
 					{if $customer->id_gender == 1}
 					<i class="icon-male"></i>
