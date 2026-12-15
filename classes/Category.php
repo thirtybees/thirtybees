@@ -2143,17 +2143,22 @@ class CategoryCore extends ObjectModel implements InitializationCallback
         $context->shop = clone($context->shop);
 
         if (is_null($idLang)) {
-            $idLang = $context->language->id;
+            $idLang = (int) $context->language->id;
         }
 
         $categories = null;
-        $idCurrent = $this->id;
+        $idCurrent = (int) $this->id;
+
+		if ($idCurrent <= 0) {
+			return [];
+		}
+
         if (count(Category::getCategoriesWithoutParent()) > 1 && Configuration::get('PS_MULTISHOP_FEATURE_ACTIVE') && count(Shop::getShops(true, null, true)) != 1) {
             $context->shop->id_category = (int) Configuration::get('PS_ROOT_CATEGORY');
         } elseif (!$context->shop->id) {
             $context->shop = new Shop(Configuration::get('PS_SHOP_DEFAULT'));
         }
-        $idShop = $context->shop->id;
+        $idShop = (int) $context->shop->id;
 
         if (!isset($parentCategoryCache[$idShop])) {
             $parentCategoryCache[$idShop] = [];
@@ -2197,7 +2202,7 @@ class CategoryCore extends ObjectModel implements InitializationCallback
             if (!$result || ($result['id_category'] == $context->shop->id_category)) {
                 return $categories;
             }
-            $idCurrent = $result['id_parent'];
+            $idCurrent = (int) $result['id_parent'];
         }
     }
 
