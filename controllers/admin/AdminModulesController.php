@@ -447,8 +447,20 @@ class AdminModulesControllerCore extends AdminController
         }
 
         // Sort modules by display name from their config.xml instad of their `name` property.
-        uasort($modules, function($a, $b) {
-            return strcoll(mb_strtolower($a->displayName), mb_strtolower($b->displayName));
+        $locale = strtolower(Configuration::get('PS_LOCALE_LANGUAGE')).'_'.strtoupper(Configuration::get('PS_LOCALE_COUNTRY'));
+        $collator = class_exists(Collator::class) ? Collator::create($locale) : null;
+        uasort($modules, static function ($a, $b) use ($collator) {
+            $aName = mb_strtolower($a->displayName);
+            $bName = mb_strtolower($b->displayName);
+
+            if ($collator instanceof Collator) {
+                $result = $collator->compare($aName, $bName);
+                if ($result !== false) {
+                    return $result;
+                }
+            }
+
+            return strcmp($aName, $bName);
         });
 
         $connectLink = null;
