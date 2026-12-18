@@ -53,6 +53,21 @@
           $('#'+$(this).attr('data-slidetoggle')).slideToggle();
           return false;
         });
+
+        // Post only the translations that were changed. A module can have more
+        // expressions than PHP's max_input_vars allows in one request; fields
+        // that are not posted keep their saved translation.
+        $('form.module-translations-form').on('submit', function(){
+          $(this).find('input[type="text"], textarea').each(function(){
+            if (this.value === this.defaultValue) {
+              this.disabled = true;
+            }
+          });
+        });
+        // Coming back to the page from the browser history restores the form as it was submitted.
+        $(window).on('pageshow', function(){
+          $('form.module-translations-form').find('input[type="text"], textarea').prop('disabled', false);
+        });
       });
     </script>
 
@@ -92,7 +107,7 @@
         {$missing_translations_module = $occurrences}
       {/if}
     {/foreach}
-    <form method="post" id="{$module_name}_form" action="{$url_submit|escape:'html':'UTF-8'}" class="form-horizontal">
+    <form method="post" id="{$module_name}_form" action="{$url_submit|escape:'html':'UTF-8'}" class="form-horizontal module-translations-form">
       <div class="panel">
         <input type="hidden" name="lang" value="{$lang}" />
         <input type="hidden" name="type" value="{$type}" />
