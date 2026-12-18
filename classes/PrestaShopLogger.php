@@ -122,7 +122,7 @@ class PrestaShopLoggerCore extends ObjectModel
         }
 
         if (!empty($objectType) && !empty($objectId) && $objectType !== static::MAIL_ERROR) {
-            $log->object_type = substr($objectType, 0, 31);
+            $log->object_type = static::shortenObjectType((string) $objectType);
             $log->object_id = (int) $objectId;
         }
 
@@ -207,6 +207,27 @@ class PrestaShopLoggerCore extends ObjectModel
         }
 
         return $this->hash;
+    }
+
+    /**
+     * Fits an object type into the object_type column. A namespaced class
+     * name that is too long loses namespace segments from the left, so the
+     * class itself stays recognisable: Thirtybees\Module\TbQuotations\Quote\Quote
+     * becomes Module\TbQuotations\Quote\Quote, where cutting off the end
+     * left only Thirtybees\Module\TbQuotations.
+     *
+     * @param string $objectType
+     *
+     * @return string
+     */
+    protected static function shortenObjectType($objectType)
+    {
+        $size = (int) static::$definition['fields']['object_type']['size'];
+        while (strlen($objectType) > $size && ($pos = strpos($objectType, '\\')) !== false) {
+            $objectType = substr($objectType, $pos + 1);
+        }
+
+        return substr($objectType, 0, $size);
     }
 
     /**
