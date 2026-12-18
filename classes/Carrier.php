@@ -124,6 +124,8 @@ class CarrierCore extends ObjectModel implements InitializationCallback
     public $min_weight;
     /** @var float maximum package weight managed by the transporter */
     public $max_weight;
+    /** @var int volumetric weight divisor (length x width x height in cm / divisor = kg), 0 = real weight only */
+    public $volumetric_divisor = 0;
     /** @var int grade of the shipping delay (0 for longest, 9 for shortest) */
     public $grade;
     /** @var bool prices_with_tax indicates if the shipping prices associated with carrier are with or without tax */
@@ -165,6 +167,7 @@ class CarrierCore extends ObjectModel implements InitializationCallback
             'max_total_tax'        => ['type' => self::TYPE_BOOL, 'validate' => 'isBool', 'dbType' => 'tinyint(1)', 'dbDefault' => '0'],
             'min_weight'           => ['type' => self::TYPE_FLOAT, 'validate' => 'isFloat', 'dbDefault' => '0.000000', 'dbNullable' => true],
             'max_weight'           => ['type' => self::TYPE_FLOAT, 'validate' => 'isFloat', 'dbDefault' => '0.000000', 'dbNullable' => true],
+            'volumetric_divisor'   => ['type' => self::TYPE_INT, 'validate' => 'isUnsignedInt', 'dbDefault' => '0'],
             'grade'                => ['type' => self::TYPE_INT, 'validate' => 'isUnsignedInt', 'dbType' => 'int(10)', 'size' => 1, 'dbDefault' => '0', 'dbNullable' => true],
             'prices_with_tax'      => ['type' => self::TYPE_BOOL, 'validate' => 'isBool', 'dbType' => 'tinyint(1)', 'dbDefault' => '0'],
 
@@ -705,6 +708,7 @@ class CarrierCore extends ObjectModel implements InitializationCallback
         }
 
         $productWeight = $product->getWeight($combinationId);
+        $productVolume = null;
 
         foreach ($carrierList as $key => $idCarrier) {
             $carrier = new Carrier($idCarrier);
@@ -737,17 +741,35 @@ class CarrierCore extends ObjectModel implements InitializationCallback
                 unset($carrierList[$key]);
             }
 
-            if ($carrier->min_weight > 0 && $cartWeight < $carrier->min_weight) {
+            // Carriers with a volumetric divisor charge the higher of the real and the volumetric weight
+            $carrierCartWeight = $cartWeight;
+            $carrierProductWeight = $productWeight;
+            if ((int) $carrier->volumetric_divisor > 0) {
+                $divisor = (int) $carrier->volumetric_divisor;
+                $carrierCartWeight = max($cartWeight, static::getWeightOfVolume($cart->getVolume(), $divisor));
+                if ($carrier->max_weight > 0) {
+                    if ($productVolume === null) {
+                        $productVolume = Product::getTotalVolume([[
+                            'id_product'           => (int) $product->id,
+                            'id_product_attribute' => (int) $combinationId ?: (int) $product->getDefaultIdProductAttribute(),
+                            'quantity'             => 1,
+                        ]], (int) $cart->id_shop);
+                    }
+                    $carrierProductWeight = max($productWeight, static::getWeightOfVolume($productVolume, $divisor));
+                }
+            }
+
+            if ($carrier->min_weight > 0 && $carrierCartWeight < $carrier->min_weight) {
                 $error[$carrier->id] = static::SHIPPING_WEIGHT_EXCEPTION;
                 unset($carrierList[$key]);
             }
 
-            if ($carrier->max_weight > 0 && $cartWeight > $carrier->max_weight) {
+            if ($carrier->max_weight > 0 && $carrierCartWeight > $carrier->max_weight) {
                 $error[$carrier->id] = static::SHIPPING_WEIGHT_EXCEPTION;
                 unset($carrierList[$key]);
             }
 
-            if ($carrier->max_weight > 0 && $productWeight > $carrier->max_weight) {
+            if ($carrier->max_weight > 0 && $carrierProductWeight > $carrier->max_weight) {
                 $error[$carrier->id] = static::SHIPPING_WEIGHT_EXCEPTION;
                 unset($carrierList[$key]);
             }
@@ -839,7 +861,7 @@ class CarrierCore extends ObjectModel implements InitializationCallback
 
                     // Get only carriers that have a range compatible with cart
                     if ($shippingMethod === static::SHIPPING_METHOD_WEIGHT
-                        && (!static::checkDeliveryPriceByWeight($row['id_carrier'], $cart->getTotalWeight(), $idZone))
+                        && (!static::checkDeliveryPriceByWeight($row['id_carrier'], $cart->getShippingWeight($carrier), $idZone))
                     ) {
                         $error[$carrier->id] = static::SHIPPING_WEIGHT_EXCEPTION;
                         unset($result[$k]);
@@ -1387,6 +1409,60 @@ class CarrierCore extends ObjectModel implements InitializationCallback
         }
 
         return static::$price_by_weight[$cacheKey];
+    }
+
+    /**
+     * Returns the total volumetric weight of product lines for this carrier
+     *
+     * @param array $lines See Product::getVolumes()
+     * @param int $idShop Shop to read the combination dimension impacts for
+     *
+     * @return float Total volumetric weight in the shop weight unit, 0 when this carrier has no volumetric divisor
+     *
+     * @throws PrestaShopException
+     */
+    public function getVolumetricWeight(array $lines, int $idShop): float
+    {
+        $divisor = (int) $this->volumetric_divisor;
+        if ($divisor <= 0) {
+            return 0.0;
+        }
+
+        return static::getWeightOfVolume(Product::getTotalVolume($lines, $idShop), $divisor);
+    }
+
+    /**
+     * Returns the volumetric weight of a volume
+     *
+     * @param float $volume Volume in dm3
+     * @param int $divisor
+     *
+     * @return float Volumetric weight in the shop weight unit, 0 when the divisor is not set
+     *
+     * @throws PrestaShopException
+     */
+    public static function getWeightOfVolume(float $volume, int $divisor): float
+    {
+        if ($divisor <= 0) {
+            return 0.0;
+        }
+
+        return round($volume * static::getVolumetricFactor() / $divisor, 6);
+    }
+
+    /**
+     * Returns the factor that turns dm3 / divisor into the shop weight unit
+     *
+     * The divisor is defined for centimeters and kilograms (cm3 / divisor = kg).
+     * PS_WEIGHT_UNIT g or kg is supported, anything else is treated as kg.
+     *
+     * @return float
+     *
+     * @throws PrestaShopException
+     */
+    public static function getVolumetricFactor(): float
+    {
+        return strtolower(trim((string) Configuration::get('PS_WEIGHT_UNIT'))) === 'g' ? 1000000.0 : 1000.0;
     }
 
     /**

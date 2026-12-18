@@ -103,6 +103,11 @@ class CartCore extends ObjectModel
     protected static $_totalWeight = [];
 
     /**
+     * @var float[] $_totalVolume
+     */
+    protected static $_totalVolume = [];
+
+    /**
      * @var Carrier[]
      */
     protected static $_carriers = [];
@@ -2159,7 +2164,7 @@ class CartCore extends ObjectModel
 
                 // If out-of-range behavior carrier is set to "Deactivate carrier"
                 if ($row['range_behavior']) {
-                    $checkDeliveryPriceByWeight = Carrier::checkDeliveryPriceByWeight($row['id_carrier'], $this->getTotalWeight(), (int) $idZone);
+                    $checkDeliveryPriceByWeight = Carrier::checkDeliveryPriceByWeight($row['id_carrier'], $this->getShippingWeight($carrier), (int) $idZone);
 
                     $totalOrder = $totalPackageWithoutShippingTaxInc;
                     $checkDeliveryPriceByPrice = Carrier::checkDeliveryPriceByPrice($row['id_carrier'], $totalOrder, (int) $idZone, (int) $this->id_currency);
@@ -2174,7 +2179,7 @@ class CartCore extends ObjectModel
                 }
 
                 if ($shippingMethod == Carrier::SHIPPING_METHOD_WEIGHT) {
-                    $shipping = $carrier->getDeliveryPriceByWeight($this->getTotalWeight($productList), (int) $idZone);
+                    $shipping = $carrier->getDeliveryPriceByWeight($this->getShippingWeight($carrier, $productList), (int) $idZone);
                 } else {
                     $shipping = $carrier->getDeliveryPriceByPrice($orderTotal, (int) $idZone, (int) $this->id_currency);
                 }
@@ -2277,21 +2282,21 @@ class CartCore extends ObjectModel
                 }
             }
 
-            if (($shippingMethod == Carrier::SHIPPING_METHOD_WEIGHT && !Carrier::checkDeliveryPriceByWeight($carrier->id, $this->getTotalWeight(), (int) $idZone))
+            if (($shippingMethod == Carrier::SHIPPING_METHOD_WEIGHT && !Carrier::checkDeliveryPriceByWeight($carrier->id, $this->getShippingWeight($carrier), (int) $idZone))
                 || ($shippingMethod == Carrier::SHIPPING_METHOD_PRICE && !Carrier::checkDeliveryPriceByPrice($carrier->id, $totalPackageWithoutShippingTaxInc, $idZone, (int) $this->id_currency)
                 )
             ) {
                 $shippingCost += 0;
             } else {
                 if ($shippingMethod == Carrier::SHIPPING_METHOD_WEIGHT) {
-                    $shippingCost += $carrier->getDeliveryPriceByWeight($this->getTotalWeight($productList), $idZone);
+                    $shippingCost += $carrier->getDeliveryPriceByWeight($this->getShippingWeight($carrier, $productList), $idZone);
                 } else { // by price
                     $shippingCost += $carrier->getDeliveryPriceByPrice($orderTotal, $idZone, (int) $this->id_currency);
                 }
             }
         } else {
             if ($shippingMethod == Carrier::SHIPPING_METHOD_WEIGHT) {
-                $shippingCost += $carrier->getDeliveryPriceByWeight($this->getTotalWeight($productList), $idZone);
+                $shippingCost += $carrier->getDeliveryPriceByWeight($this->getShippingWeight($carrier, $productList), $idZone);
             } else {
                 $shippingCost += $carrier->getDeliveryPriceByPrice($orderTotal, $idZone, (int) $this->id_currency);
             }
@@ -2435,7 +2440,7 @@ class CartCore extends ObjectModel
             case Carrier::SHIPPING_METHOD_WEIGHT:
                 return Carrier::checkDeliveryPriceByWeight(
                     (int)$idCarrier,
-                    $this->getTotalWeight(),
+                    $this->getShippingWeight($carrier),
                     $idZone
                 );
             case Carrier::SHIPPING_METHOD_PRICE:
@@ -2507,6 +2512,81 @@ class CartCore extends ObjectModel
         }
 
         return static::$_totalWeight[$this->id];
+    }
+
+    /**
+     * Return the weight a carrier charges for
+     *
+     * This is the real weight (getTotalWeight()) when the carrier has no
+     * volumetric divisor, otherwise the higher of the real weight and the
+     * volumetric weight.
+     *
+     * @param Carrier $carrier
+     * @param array|null $products Product lines, null for the whole cart
+     *
+     * @return float Weight in the shop weight unit
+     *
+     * @throws PrestaShopException
+     */
+    public function getShippingWeight(Carrier $carrier, ?array $products = null): float
+    {
+        $totalWeight = (float) $this->getTotalWeight($products);
+        if ((int) $carrier->volumetric_divisor <= 0) {
+            return $totalWeight;
+        }
+
+        return max($totalWeight, $this->getVolumetricWeight($carrier, $products));
+    }
+
+    /**
+     * Return the volumetric weight of the cart for a carrier
+     *
+     * @param Carrier $carrier
+     * @param array|null $products Product lines, null for the whole cart
+     *
+     * @return float Volumetric weight in the shop weight unit, 0 when the carrier has no volumetric divisor
+     *
+     * @throws PrestaShopException
+     */
+    public function getVolumetricWeight(Carrier $carrier, ?array $products = null): float
+    {
+        $divisor = (int) $carrier->volumetric_divisor;
+        if ($divisor <= 0) {
+            return 0.0;
+        }
+
+        return Carrier::getWeightOfVolume($this->getVolume($products), $divisor);
+    }
+
+    /**
+     * Return the volume of the cart
+     *
+     * @param array|null $products Product lines, null for the whole cart
+     *
+     * @return float Volume in dm3
+     *
+     * @throws PrestaShopException
+     */
+    public function getVolume(?array $products = null): float
+    {
+        if (is_null($products)) {
+            if (!isset(static::$_totalVolume[$this->id])) {
+                static::$_totalVolume[$this->id] = $this->getVolume($this->getProducts());
+            }
+
+            return static::$_totalVolume[$this->id];
+        }
+
+        $lines = [];
+        foreach ($products as $product) {
+            $lines[] = [
+                'id_product'           => (int) $product['id_product'],
+                'id_product_attribute' => (int) ($product['id_product_attribute'] ?? 0),
+                'quantity'             => (float) $product['cart_quantity'],
+            ];
+        }
+
+        return Product::getTotalVolume($lines, (int) $this->id_shop);
     }
 
     /**
@@ -2967,6 +3047,7 @@ class CartCore extends ObjectModel
         if (isset(static::$_totalWeight[$this->id])) {
             unset(static::$_totalWeight[$this->id]);
         }
+        unset(static::$_totalVolume[$this->id]);
 
         $this->_products = null;
         $return = parent::update($nullValues);
@@ -3340,6 +3421,7 @@ class CartCore extends ObjectModel
         if (isset(static::$_totalWeight[$this->id])) {
             unset(static::$_totalWeight[$this->id]);
         }
+        unset(static::$_totalVolume[$this->id]);
 
         Hook::triggerEvent(
             'actionBeforeCartUpdateQty',
@@ -3502,6 +3584,7 @@ class CartCore extends ObjectModel
         if (isset(static::$_totalWeight[$this->id])) {
             unset(static::$_totalWeight[$this->id]);
         }
+        unset(static::$_totalVolume[$this->id]);
 
         $readConn = Db::readOnly();
         if ((int) $idCustomization) {

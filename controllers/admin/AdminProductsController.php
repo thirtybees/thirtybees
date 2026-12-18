@@ -4932,12 +4932,71 @@ class AdminProductsControllerCore extends AdminController
                 'countries'                 => Country::getCountries($this->context->language->id),
             ]
         );
+        $volumetricDivisors = $this->getVolumetricDivisors();
+        $data->assign([
+            'volumetricDivisors'   => $volumetricDivisors,
+            'usesVolumetricWeight' => (bool)array_filter(array_column($volumetricDivisors, 'divisor')),
+            'volumetricFactor'     => Carrier::getVolumetricFactor(),
+            'volumeFactor'         => Product::getVolumeFactor(),
+            'packVolume'           => $this->getPackVolume((int)$obj->id),
+        ]);
         $productId = (int)$obj->id;
         $pack = Pack::getProductLevelPack($productId);
         if ($pack) {
             $data->assign('packWeight', sprintf("%.2f", $pack->getWeight()));
         }
         $this->tpl_form_vars['custom_form'] = $data->fetch();
+    }
+
+    /**
+     * Returns the volumetric weight divisors to show on the product page:
+     * the default divisor when it is set, followed by every active carrier
+     *
+     * @return array[] list of ['name' => string, 'divisor' => int, 'default' => bool], divisor 0 means real weight only
+     *
+     * @throws PrestaShopException
+     */
+    protected function getVolumetricDivisors(): array
+    {
+        $divisors = [];
+        $defaultDivisor = (int)Configuration::get(Configuration::VOLUMETRIC_DIVISOR);
+        if ($defaultDivisor > 0) {
+            $divisors[] = ['name' => $this->l('Default divisor'), 'divisor' => $defaultDivisor, 'default' => true];
+        }
+        $carriers = Carrier::getCarriers((int)$this->context->language->id, true, false, false, null, Carrier::ALL_CARRIERS);
+        foreach ($carriers as $carrier) {
+            $divisors[] = ['name' => $carrier['name'], 'divisor' => (int)$carrier['volumetric_divisor'], 'default' => false];
+        }
+        return $divisors;
+    }
+
+    /**
+     * Returns the volume of the items of a product level pack
+     *
+     * @param int $productId
+     *
+     * @return array|null ['volume' => float in dm3, 'missing' => string[] names of items without dimensions], null when the product is not a pack
+     *
+     * @throws PrestaShopException
+     */
+    protected function getPackVolume(int $productId): ?array
+    {
+        $pack = Pack::getProductLevelPack($productId);
+        if (! $pack) {
+            return null;
+        }
+        $volumes = Product::getVolumes($pack->getItemLines(Pack::PRODUCT_LEVEL_PACK), (int)$this->context->shop->id, false);
+        $missing = [];
+        foreach (array_values($pack->getPackItems()) as $index => $item) {
+            // the size of a virtual combination is only known for a combination of the pack
+            if (! $volumes[$index]
+                && $item->getCombinationId() !== Pack::VIRTUAL_PRODUCT_ATTRIBUTE
+                && ! (new Product($item->getProductId()))->is_virtual
+            ) {
+                $missing[] = $item->getName((int)$this->context->language->id);
+            }
+        }
+        return ['volume' => (float)array_sum($volumes), 'missing' => $missing];
     }
 
     /**
@@ -5276,6 +5335,23 @@ class AdminProductsControllerCore extends AdminController
             'upc'        => ['title' => $this->l('UPC'), 'align' => 'left'],
         ];
 
+        $this->fields_list['total_weight'] = [
+            'title'           => $this->l('Weight / volume'),
+            'align'           => 'left',
+            'callback_object' => $this,
+            'callback'        => 'renderCombinationWeight',
+        ];
+        $divisors = array_unique(array_filter(array_column($this->getVolumetricDivisors(), 'divisor')));
+        sort($divisors);
+        if ($divisors) {
+            $this->fields_list['volumetric_weight'] = [
+                'title'           => $this->l('Volumetric weight'),
+                'align'           => 'left',
+                'callback_object' => $this,
+                'callback'        => 'renderCombinationVolumetricWeight',
+            ];
+        }
+
         if ($product->getPackType() === Product::PACK_TYPE_COMBINATION) {
             $this->fields_list['pack'] = [
                 'title' => $this->l('Pack items'),
@@ -5309,6 +5385,7 @@ class AdminProductsControllerCore extends AdminController
                     $combArray[$combination['id_product_attribute']]['wholesale_price'] = $combination['wholesale_price'];
                     $combArray[$combination['id_product_attribute']]['price'] = $price;
                     $combArray[$combination['id_product_attribute']]['weight'] = $weightImpact;
+                    $combArray[$combination['id_product_attribute']]['total_weight'] = (float)$product->weight + $weight;
                     $combArray[$combination['id_product_attribute']]['unit_impact'] = $combination['unit_price_impact'];
                     $combArray[$combination['id_product_attribute']]['reference'] = $combination['reference'];
                     $combArray[$combination['id_product_attribute']]['ean13'] = $combination['ean13'];
@@ -5319,9 +5396,20 @@ class AdminProductsControllerCore extends AdminController
                 }
             }
 
+            $volumes = Product::getVolumes(array_map(function ($row) use ($productId) {
+                return [
+                    'id_product'           => $productId,
+                    'id_product_attribute' => (int)$row['id_product_attribute'],
+                    'quantity'             => 1,
+                ];
+            }, $combArray), (int)$this->context->shop->id);
+
             foreach ($combArray as $id_product_attribute => $product_attribute) {
                 $id_product_attribute = (int)$id_product_attribute;
                 $list = '';
+                $weight = $product_attribute['total_weight'];
+                $combArray[$id_product_attribute]['total_weight'] = ['weight' => $weight, 'volume' => $volumes[$id_product_attribute]];
+                $combArray[$id_product_attribute]['volumetric_weight'] = ['weight' => $weight, 'volume' => $volumes[$id_product_attribute], 'divisors' => $divisors];
 
                 /* In order to keep the same attributes order */
                 asort($product_attribute['attributes']);
@@ -5368,6 +5456,44 @@ class AdminProductsControllerCore extends AdminController
         $helper->override_folder = $this->tpl_folder.'combination/';
 
         return $helper->generateList($combArray, $this->fields_list);
+    }
+
+    /**
+     * Combinations list: total weight and volume of a combination
+     *
+     * @param array $value ['weight' => float, 'volume' => float]
+     *
+     * @return string
+     *
+     * @throws PrestaShopException
+     */
+    public function renderCombinationWeight(array $value): string
+    {
+        $volume = $value['volume'] > 0 ? sprintf('%.2f dm&sup3;', $value['volume']) : '-';
+        return sprintf('%.2f %s / %s', $value['weight'], Tools::safeOutput(Configuration::get('PS_WEIGHT_UNIT')), $volume);
+    }
+
+    /**
+     * Combinations list: volumetric weight for every divisor in use, bold when it is higher than the real weight
+     *
+     * @param array $value ['weight' => float, 'volume' => float, 'divisors' => int[]]
+     *
+     * @return string
+     *
+     * @throws PrestaShopException
+     */
+    public function renderCombinationVolumetricWeight(array $value): string
+    {
+        if ($value['volume'] <= 0) {
+            return '-';
+        }
+        $lines = [];
+        foreach ($value['divisors'] as $divisor) {
+            $weight = Carrier::getWeightOfVolume($value['volume'], $divisor);
+            $format = $weight > $value['weight'] ? '<strong>%.2f %s</strong> (%d)' : '%.2f %s (%d)';
+            $lines[] = sprintf($format, $weight, Tools::safeOutput(Configuration::get('PS_WEIGHT_UNIT')), $divisor);
+        }
+        return implode('<br>', $lines);
     }
 
     /**

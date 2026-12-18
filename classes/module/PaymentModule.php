@@ -632,6 +632,10 @@ abstract class PaymentModuleCore extends Module
                         $orderCarrier->id_order = (int) $order->id;
                         $orderCarrier->id_carrier = (int) $idCarrier;
                         $orderCarrier->weight = (float) $order->getTotalWeight();
+                        if ((int) $carrier->volumetric_divisor > 0) {
+                            // Store the weight the carrier charged for
+                            $orderCarrier->weight = max($orderCarrier->weight, $this->context->cart->getVolumetricWeight($carrier, $productList));
+                        }
                         $orderCarrier->shipping_cost_tax_excl = (float) $order->total_shipping_tax_excl;
                         $orderCarrier->shipping_cost_tax_incl = (float) $order->total_shipping_tax_incl;
                         $orderCarrier->add();

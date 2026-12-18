@@ -168,6 +168,7 @@ CREATE TABLE `PREFIX_carrier` (
   `max_total_tax` tinyint(1) NOT NULL DEFAULT '0',
   `min_weight` decimal(20,6) DEFAULT '0.000000',
   `max_weight` decimal(20,6) DEFAULT '0.000000',
+  `volumetric_divisor` int(11) unsigned NOT NULL DEFAULT '0',
   `grade` int(10) DEFAULT '0',
   `prices_with_tax` tinyint(1) NOT NULL DEFAULT '0',
   PRIMARY KEY (`id_carrier`),
