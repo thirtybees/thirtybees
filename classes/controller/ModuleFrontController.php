@@ -109,9 +109,7 @@ class ModuleFrontControllerCore extends FrontController
     public function initContent()
     {
         if (Tools::isSubmit('module') && Tools::getValue('controller') == 'payment') {
-            $currency = Currency::getCurrency((int) $this->context->cart->id_currency);
-            $minimalPurchase = Tools::convertPrice((float) Configuration::get('PS_PURCHASE_MINIMUM'), $currency);
-            if ($this->context->cart->getOrderTotal(false, Cart::ONLY_PRODUCTS) < $minimalPurchase) {
+            if ($this->context->cart->isBelowMinimalPurchase()) {
                 Tools::redirect('index.php?controller=order&step=1');
             }
         }

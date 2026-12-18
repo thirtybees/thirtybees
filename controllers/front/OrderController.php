@@ -78,18 +78,12 @@ class OrderControllerCore extends ParentOrderController
             $this->errors[] = sprintf(Tools::displayError('An item (%1s) in your cart is no longer available in this quantity. You cannot proceed with your order until the quantity is adjusted.'), $product['name']);
         }
 
-        // Check minimal amount
-        $currency = Currency::getCurrency((int) $this->context->cart->id_currency);
-
         $orderTotal = $this->context->cart->getOrderTotal();
-        $minimalPurchase = Tools::convertPrice((float) Configuration::get('PS_PURCHASE_MINIMUM'), $currency);
-        if ($this->context->cart->getOrderTotal(false, Cart::ONLY_PRODUCTS) < $minimalPurchase && $this->step > 0) {
+
+        // Check minimal amount. If some carriers have no minimum, the customer has to choose one first: see postProcess()
+        if ($this->step > 0 && !Carrier::getCarriersWithoutMinimalPurchase() && $error = $this->getMinimalPurchaseError()) {
             $_GET['step'] = $this->step = 0;
-            $this->errors[] = sprintf(
-                Tools::displayError('A minimum purchase total of %1s (tax excl.) is required to validate your order, current purchase total is %2s (tax excl.).'),
-                Tools::displayPrice($minimalPurchase, $currency),
-                Tools::displayPrice($this->context->cart->getOrderTotal(false, Cart::ONLY_PRODUCTS), $currency)
-            );
+            $this->errors[] = $error;
         }
         if (!$this->context->customer->isLogged(true) && in_array($this->step, [1, 2, 3])) {
             $params = [];
@@ -138,6 +132,12 @@ class OrderControllerCore extends ParentOrderController
         // block cart when it's hooked on leftcolumn
         if ($this->step == 3 && Tools::isSubmit('processCarrier')) {
             $this->processCarrier();
+        }
+
+        // The carrier is known now, send the customer back to the carriers if the minimal amount applies to it
+        if ($this->step == static::STEP_PAYMENT && $error = $this->getMinimalPurchaseError()) {
+            $_GET['step'] = $this->step = static::STEP_DELIVERY;
+            $this->errors[] = $error;
         }
     }
 

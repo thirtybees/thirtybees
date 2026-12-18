@@ -91,6 +91,9 @@ class OrderOpcControllerCore extends ParentOrderController
                                         ],
                                         $this->getFormatedSummaryDetail()
                                     );
+                                    $summary = $return['summary'];
+                                    $return['summary']['HOOK_SHOPPING_CART'] = Hook::displayHook('displayShoppingCartFooter', $summary);
+                                    $return['summary']['HOOK_SHOPPING_CART_EXTRA'] = Hook::displayHook('displayShoppingCart', $summary);
                                     Cart::addExtraCarriers($return);
                                     $this->ajaxDie(json_encode($return));
                                 } else {
@@ -397,14 +400,8 @@ class OrderOpcControllerCore extends ParentOrderController
         }
 
         /* Check minimal amount */
-        $currency = Currency::getCurrency((int) $this->context->cart->id_currency);
-
-        $minimalPurchase = Tools::convertPrice((float) Configuration::get('PS_PURCHASE_MINIMUM'), $currency);
-        if ($this->context->cart->getOrderTotal(false, Cart::ONLY_PRODUCTS) < $minimalPurchase) {
-            return '<p class="warning">'.sprintf(
-                    Tools::displayError('A minimum purchase total of %1s (tax excl.) is required to validate your order, current purchase total is %2s (tax excl.).'),
-                    Tools::displayPrice($minimalPurchase, $currency), Tools::displayPrice($this->context->cart->getOrderTotal(false, Cart::ONLY_PRODUCTS), $currency)
-                ).'</p>';
+        if ($error = $this->getMinimalPurchaseError()) {
+            return '<p class="warning">'.$error.'</p>';
         }
 
         /* Bypass payment step if total is 0 */

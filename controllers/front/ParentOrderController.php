@@ -414,6 +414,29 @@ class ParentOrderControllerCore extends FrontController
     }
 
     /**
+     * Returns the error to show when the cart does not reach the minimum purchase total
+     *
+     * @return string empty if the cart may be ordered
+     *
+     * @throws PrestaShopException
+     */
+    protected function getMinimalPurchaseError()
+    {
+        $cart = $this->context->cart;
+        if (!$cart->isBelowMinimalPurchase()) {
+            return '';
+        }
+
+        $currency = Currency::getCurrency((int) $cart->id_currency);
+
+        return sprintf(
+            Tools::displayError('A minimum purchase total of %1s (tax excl.) is required to validate your order, current purchase total is %2s (tax excl.).'),
+            Tools::displayPrice($cart->getMinimalPurchase(), $currency),
+            Tools::displayPrice($cart->getOrderTotal(false, Cart::ONLY_PRODUCTS), $currency)
+        );
+    }
+
+    /**
      * Validate get/post param delivery option
      *
      * @param array $deliveryOption
