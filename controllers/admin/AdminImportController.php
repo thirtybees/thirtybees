@@ -4061,6 +4061,7 @@ class AdminImportControllerCore extends AdminController
                         Db::INSERT_IGNORE
                     );
                 }
+                Pack::refreshCalculatedValues((int) $product->id);
             }
 
             // set advanced stock managment
