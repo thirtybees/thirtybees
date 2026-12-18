@@ -96,7 +96,7 @@ class FrontControllerCore extends Controller
      *
      * @see $auth
      *
-     * @var bool
+     * @var string|false
      */
     public $authRedirection = false;
     /** @var bool SSL connection flag */

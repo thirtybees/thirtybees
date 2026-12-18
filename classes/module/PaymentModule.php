@@ -368,7 +368,7 @@ abstract class PaymentModuleCore extends Module
      * @param array $extraVars
      * @param int|null $currencySpecial
      * @param bool $dontTouchAmount
-     * @param bool $secureKey
+     * @param string|false $secureKey Secure key the cart must have; false to skip this check
      * @param Shop|null $shop
      *
      * @return bool
