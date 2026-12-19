@@ -2957,7 +2957,7 @@ class OrderCore extends ObjectModel
 
             if ($cartRule->applyDiscountToSpecificProduct()) {
                 $reductionProduct = $cartRule->getSpecificProductId();
-                if (array_key_exists($reductionProduct, $productSpecificDiscounts)) {
+                if (! isset($productSpecificDiscounts[$reductionProduct])) {
                     $productSpecificDiscounts[$reductionProduct] = 0;
                 }
                 $productSpecificDiscounts[$reductionProduct] += $orderCartRule['value_tax_excl'];
@@ -2978,6 +2978,20 @@ class OrderCore extends ObjectModel
             }
         }
 
+        // A product specific discount is a total amount for all units of that product, which can
+        // be spread over several order lines (combinations). Totals are always taken over the
+        // whole order, so a subset of the lines gets only its share of the discount.
+        $specificProductTotals = [];
+        if ($productSpecificDiscounts) {
+            foreach ($this->getOrderDetailList() as $orderDetail) {
+                $productId = $orderDetail['product_id'];
+                if (! isset($specificProductTotals[$productId])) {
+                    $specificProductTotals[$productId] = 0;
+                }
+                $specificProductTotals[$productId] += $orderDetail['unit_price_tax_excl'] * $orderDetail['product_quantity'];
+            }
+        }
+
         // Get order_details
         $orderDetails = $limitToOrderDetails ? $limitToOrderDetails : $this->getOrderDetailList();
         $taxRates = [];
@@ -2992,9 +3006,10 @@ class OrderCore extends ObjectModel
 
             // share of global discount
             $discountedPriceTaxExcl = $orderDetail['unit_price_tax_excl'] - $discountRatio * $orderDiscountTaxExcl;
-            // specific discount
-            if (!empty($productSpecificDiscounts[$orderDetail['product_id']])) {
-                $discountedPriceTaxExcl -= $productSpecificDiscounts[$orderDetail['product_id']];
+            // specific discount, per unit, weighted by unit price
+            $productId = $orderDetail['product_id'];
+            if (!empty($productSpecificDiscounts[$productId]) && !empty($specificProductTotals[$productId])) {
+                $discountedPriceTaxExcl -= $productSpecificDiscounts[$productId] * $orderDetail['unit_price_tax_excl'] / $specificProductTotals[$productId];
             }
 
             $quantity = $orderDetail['product_quantity'];
