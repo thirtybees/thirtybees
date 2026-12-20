@@ -182,16 +182,19 @@ class SearchCore
         }
 
         $score = '';
+        $scoreJoin = '';
         if (is_array($scoreArray) && !empty($scoreArray)) {
-            $score = ',(
-				SELECT SUM(weight)
-				FROM '._DB_PREFIX_.'search_word sw
-				LEFT JOIN '._DB_PREFIX_.'search_index si ON sw.id_word = si.id_word
-				WHERE sw.id_lang = '.(int) $idLang.'
-					AND sw.id_shop = '.$context->shop->id.'
-					AND si.id_product = p.id_product
-					AND ('.implode(' OR ', $scoreArray).')
-			) position';
+            // sum the weights of all products in one go, a subquery per product is slow when many products match
+            $score = ', search_score.`position`';
+            $scoreJoin = 'LEFT JOIN (
+					SELECT si.id_product, SUM(si.weight) AS `position`
+					FROM '._DB_PREFIX_.'search_word sw
+					INNER JOIN '._DB_PREFIX_.'search_index si ON sw.id_word = si.id_word
+					WHERE sw.id_lang = '.(int) $idLang.'
+						AND sw.id_shop = '.(int) $context->shop->id.'
+						AND ('.implode(' OR ', $scoreArray).')
+					GROUP BY si.id_product
+				) search_score ON (search_score.`id_product` = p.`id_product`)';
         }
 
         $searchSql = (new DbQuery())
@@ -262,6 +265,7 @@ class SearchCore
 						product_shop.`id_category_default` = cl.`id_category`
 						AND cl.`id_lang` = '.(int) $idLang.Shop::addSqlRestrictionOnLang('cl').'
 					)
+					'.$scoreJoin.'
 					WHERE p.`id_product` '.$productPool.'
 					ORDER BY position DESC LIMIT 10';
 
@@ -301,21 +305,18 @@ class SearchCore
 				LEFT JOIN `'._DB_PREFIX_.'image_shop` image_shop
 					ON (image_shop.`id_product` = p.`id_product` AND image_shop.cover=1 AND image_shop.id_shop='.(int) $context->shop->id.')
 				LEFT JOIN `'._DB_PREFIX_.'image_lang` il ON (image_shop.`id_image` = il.`id_image` AND il.`id_lang` = '.(int) $idLang.')
+				'.$scoreJoin.'
 				WHERE p.`id_product` '.$productPool.'
 				GROUP BY product_shop.id_product
 				'.($orderBy ? 'ORDER BY  '.$alias.$orderBy : '').($orderWay ? ' '.$orderWay : '').'
 				LIMIT '.(int) (($pageNumber - 1) * $pageSize).','.(int) $pageSize;
         $result = $db->getArray($sql);
 
+        // the pool only holds active products of this shop, so the product tables are not needed to count them
         $sql = 'SELECT COUNT(*)
-				FROM '._DB_PREFIX_.'product p
-				'.Shop::addSqlAssociation('product', 'p').'
-				INNER JOIN `'._DB_PREFIX_.'product_lang` pl ON (
-					p.`id_product` = pl.`id_product`
-					AND pl.`id_lang` = '.(int) $idLang.Shop::addSqlRestrictionOnLang('pl').'
-				)
-				LEFT JOIN `'._DB_PREFIX_.'manufacturer` m ON m.`id_manufacturer` = p.`id_manufacturer`
-				WHERE p.`id_product` '.$productPool;
+				FROM `'._DB_PREFIX_.'product_lang` pl
+				WHERE pl.`id_product` '.$productPool.'
+				AND pl.`id_lang` = '.(int) $idLang.Shop::addSqlRestrictionOnLang('pl');
         $total = $db->getValue($sql);
 
         if (!$result) {
