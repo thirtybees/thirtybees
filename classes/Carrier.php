@@ -187,6 +187,7 @@ class CarrierCore extends ObjectModel implements InitializationCallback
             ],
             'carrier_lang' => [
                 'primary' => ['type' => ObjectModel::PRIMARY_KEY, 'columns' => ['id_lang', 'id_shop', 'id_carrier']],
+                'id_carrier_shop' => ['type' => ObjectModel::KEY, 'columns' => ['id_carrier', 'id_shop']],
             ],
         ],
     ];
