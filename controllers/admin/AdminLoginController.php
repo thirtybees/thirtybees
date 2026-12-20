@@ -295,6 +295,8 @@ class AdminLoginControllerCore extends AdminController
     {
         $employee = new Employee();
         $employeeExists = false;
+        $employeeEligible = false;
+        $associatedShops = [];
         $nextEmailTime = PHP_INT_MAX;
 
         if (_PS_MODE_DEMO_) {
@@ -310,35 +312,61 @@ class AdminLoginControllerCore extends AdminController
                 $employeeExists = $employee->getByEmail($email);
                 if ($employeeExists) {
                     $nextEmailTime = strtotime($employee->last_passwd_gen.'+'.Configuration::get('PS_PASSWD_TIME_BACK').' minutes');
+                    $associatedShops = $employee->getAssociatedShops();
+                    $employeeEligible = (bool) $employee->active && ($associatedShops || $employee->isSuperAdmin());
                 }
             }
         }
 
         if (!count($this->errors)
             && $employeeExists
+            && $employeeEligible
             && $nextEmailTime < time()) {
-            $pwd = Tools::passwdGen(10, 'RANDOM');
-            $employee->passwd = Tools::hash($pwd);
+            // Record issuance without changing the password. This preserves the
+            // configured cooldown and invalidates any older employee reset link.
             $employee->last_passwd_gen = date('Y-m-d H:i:s', time());
+            if ($associatedShops) {
+                Shop::setContext(Shop::CONTEXT_SHOP, (int) min($associatedShops));
+            }
+            if (!$employee->update()) {
+                Logger::addLog('Failed to prepare an employee password reset request.', 3, null, 'Employee', (int) $employee->id, true);
+            } else {
+                $url = $this->context->link->getPageLink(
+                    'employee-password',
+                    true,
+                    (int) $employee->id_lang,
+                    http_build_query([
+                        'token'       => $employee->getPasswordResetToken(),
+                        'id_employee' => (int) $employee->id,
+                    ], '', '&')
+                );
+                $params = [
+                    '{email}'     => $employee->email,
+                    '{lastname}'  => $employee->lastname,
+                    '{firstname}' => $employee->firstname,
+                    '{url}'       => $url,
+                    '{validity}'  => Employee::PASSWORD_RESET_TOKEN_VALIDITY,
+                ];
 
-            $params = [
-                '{email}'     => $employee->email,
-                '{lastname}'  => $employee->lastname,
-                '{firstname}' => $employee->firstname,
-                '{passwd}'    => $pwd,
-            ];
-
-            if (Mail::Send($employee->id_lang, 'employee_password', Mail::l('Your new password', $employee->id_lang), $params, $employee->email, $employee->firstname.' '.$employee->lastname)) {
-                // Update employee only if the mail can be sent
-                Shop::setContext(Shop::CONTEXT_SHOP, (int) min($employee->getAssociatedShops()));
-                $employee->update(); // Ignore errors, nothing crucial changed.
+                if (!Mail::Send(
+                    $employee->id_lang,
+                    'employee_password',
+                    Mail::l('Set your employee account password', $employee->id_lang),
+                    $params,
+                    $employee->email,
+                    $employee->firstname.' '.$employee->lastname
+                )) {
+                    // Keep the public response indistinguishable for known and
+                    // unknown accounts; delivery failures are operational logs.
+                    Logger::addLog('Failed to send an employee password reset email.', 3, null, 'Employee', (int) $employee->id, true);
+                }
             }
         }
 
         if (!count($this->errors)) {
             $this->ajaxDie(json_encode([
                 'hasErrors' => false,
-                'confirm'   => sprintf($this->l('A new password has been emailed to the given email address, if it wasn\'t done within the last %s minutes before.', 'AdminTab', false, false), Configuration::get('PS_PASSWD_TIME_BACK')),
+                'confirm'   => sprintf($this->l('If the address belongs to an active employee, a password reset link has been emailed unless a request was already made within the last %s minutes.', 'AdminTab', false, false), Configuration::get('PS_PASSWD_TIME_BACK')),
             ]));
         } elseif (Tools::isSubmit('ajax')) {
             $this->ajaxDie(json_encode(['hasErrors' => true, 'errors' => $this->errors]));

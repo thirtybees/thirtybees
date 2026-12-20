@@ -38,6 +38,12 @@ use Thirtybees\Core\InitializationCallback;
 class EmployeeCore extends ObjectModel implements InitializationCallback
 {
     /**
+     * Employee password reset links are deliberately shorter lived than
+     * customer recovery links because they grant access to the back office.
+     */
+    const PASSWORD_RESET_TOKEN_VALIDITY = 60;
+
+    /**
      * @var int Determine employee profile
      */
     public $id_profile;
@@ -713,6 +719,67 @@ class EmployeeCore extends ObjectModel implements InitializationCallback
         $sql->where('`passwd` = \''.pSQL($hashedPassword).'\'');
 
         return (bool) Db::readOnly()->getValue($sql);
+    }
+
+    /**
+     * Returns a signed, expiring token that allows an employee to set a new password.
+     *
+     * The employee-specific purpose and privileged identity state keep these tokens
+     * separate from customer recovery tokens and invalidate them when credentials,
+     * email address, profile, or active status change.
+     *
+     * @param int|null $validity Validity in minutes
+     *
+     * @return string
+     */
+    public function getPasswordResetToken($validity = null)
+    {
+        $validity = is_null($validity) ? static::PASSWORD_RESET_TOKEN_VALIDITY : (int) $validity;
+        $expires = time() + max(1, $validity) * 60;
+
+        return $expires.'-'.$this->computePasswordResetSignature($expires);
+    }
+
+    /**
+     * Checks a token created by getPasswordResetToken().
+     *
+     * @param string $token
+     *
+     * @return bool
+     */
+    public function isValidPasswordResetToken($token)
+    {
+        if (!$this->id || !is_string($token) || !preg_match('/^([0-9]+)-([0-9a-f]{64})$/', $token, $matches)) {
+            return false;
+        }
+
+        $expires = (int) $matches[1];
+        if ($expires < time()) {
+            return false;
+        }
+
+        return hash_equals($this->computePasswordResetSignature($expires), $matches[2]);
+    }
+
+    /**
+     * @param int $expires
+     *
+     * @return string
+     */
+    protected function computePasswordResetSignature($expires)
+    {
+        $payload = implode('|', [
+            'employee_password_reset',
+            (int) $this->id,
+            (int) $expires,
+            (string) $this->email,
+            (string) $this->passwd,
+            (string) $this->last_passwd_gen,
+            (int) $this->id_profile,
+            (int) $this->active,
+        ]);
+
+        return hash_hmac('sha256', $payload, _COOKIE_KEY_);
     }
 
     /**

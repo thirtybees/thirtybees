@@ -396,12 +396,19 @@ class AdminEmployeesControllerCore extends AdminController
                 'label' => $this->l('Password'),
                 'name'  => 'passwd',
             ];
-        } else {
+        } elseif (!Validate::isLoadedObject($obj)) {
             $employeeForm['input'][] = [
-                'type'  => 'password',
-                'label' => $this->l('Password'),
-                'hint'  => sprintf($this->l('Password should be at least %s characters long.'), Validate::ADMIN_PASSWORD_LENGTH),
-                'name'  => 'passwd',
+                'type'         => 'html',
+                'label'        => $this->l('Password'),
+                'name'         => 'employee_password_invitation',
+                'html_content' => '<p class="form-control-static">'.$this->l('The employee will choose their password using a secure link sent to their email address.').'</p>',
+            ];
+        } elseif ($this->canResetEmployeePassword($obj)) {
+            $employeeForm['input'][] = [
+                'type'         => 'html',
+                'label'        => $this->l('Password'),
+                'name'         => 'employee_password_reset',
+                'html_content' => $this->renderEmployeePasswordResetButton($obj),
             ];
         }
 
@@ -550,7 +557,7 @@ class AdminEmployeesControllerCore extends AdminController
         }
 
         $employeeForm['submit'] = [
-            'title' => $this->l('Save'),
+            'title' => Validate::isLoadedObject($obj) ? $this->l('Save') : $this->l('Create employee'),
         ];
 
         $this->fields_form = [[ 'form' => $employeeForm ]];
@@ -566,6 +573,14 @@ class AdminEmployeesControllerCore extends AdminController
 
         if (empty($obj->id)) {
             $this->fields_value['id_lang'] = $this->context->language->id;
+            $this->context->smarty->assign([
+                'employee_invitation_confirmation'          => true,
+                'employee_invitation_confirmation_title'    => $this->l('Confirm employee creation'),
+                'employee_invitation_email_label'            => $this->l('Invitation email:'),
+                'employee_invitation_active_message'         => $this->l('The employee will choose their password using the secure link sent to this address. Create this employee?'),
+                'employee_invitation_inactive_email_label'   => $this->l('Employee email:'),
+                'employee_invitation_inactive_message'       => $this->l('This account is inactive, so no invitation will be sent. Create this employee?'),
+            ]);
         }
 
         return parent::renderForm();
@@ -643,6 +658,17 @@ class AdminEmployeesControllerCore extends AdminController
     public function processSave()
     {
         $employee = new Employee(Tools::getIntValue('id_employee'));
+
+        $submittedPassword = Tools::getValue('passwd', false);
+        if (Validate::isLoadedObject($employee)
+            && (int) $employee->id !== (int) $this->context->employee->id
+            && $submittedPassword !== false
+            && $submittedPassword !== ''
+        ) {
+            $this->errors[] = Tools::displayError('Passwords for other employees must be reset by email.');
+
+            return false;
+        }
 
         // If the employee is editing its own account
         if ($this->restrict_edition) {
@@ -762,12 +788,59 @@ class AdminEmployeesControllerCore extends AdminController
      */
     public function processAdd()
     {
+        // The back-office operator must never know or choose the initial
+        // credential. Overwrite even a forged passwd field before validation.
+        $this->prepareEmployeeInvitationPassword();
+
         /** @var Employee|false $object */
         $object = parent::processAdd();
         if (Validate::isLoadedObject($object)) {
             $object->getNotification()->initialize();
+
+            if ($object->active) {
+                $actorId = (int) $this->context->employee->id;
+                Logger::addLog('Employee invitation link requested during back-office account creation.', 1, null, 'Employee', (int) $object->id, true, $actorId);
+                $result = $this->sendEmployeePasswordSetupEmail($object, false);
+                if ($result === 'sent') {
+                    $this->confirmations[] = sprintf(
+                        $this->l('A password setup link has been sent to %s.'),
+                        Tools::safeOutput($object->email)
+                    );
+                } else {
+                    Logger::addLog('Failed to send an employee invitation email.', 3, null, 'Employee', (int) $object->id, true, $actorId);
+                    $this->warnings[] = $this->getEmployeePasswordEmailFailureMessage($result, true);
+                }
+            } else {
+                $this->informations[] = $this->l('The employee was created without an invitation because the account is inactive. Activate it, then use the password reset button to send a setup link.');
+            }
         }
         return $object;
+    }
+
+    /**
+     * Generate an unknown internal credential for a newly-created employee.
+     * The credential only satisfies the object invariant until the employee
+     * chooses a password through the email ownership flow.
+     *
+     * @return string
+     *
+     * @throws Exception
+     */
+    protected function generateEmployeeInvitationPassword()
+    {
+        return bin2hex(random_bytes(24));
+    }
+
+    /**
+     * Replace any submitted initial password with a server-generated secret.
+     *
+     * @return void
+     *
+     * @throws Exception
+     */
+    protected function prepareEmployeeInvitationPassword()
+    {
+        $_POST['passwd'] = $this->generateEmployeeInvitationPassword();
     }
 
 
@@ -930,20 +1003,193 @@ class AdminEmployeesControllerCore extends AdminController
         parent::afterUpdate($object);
 
         // Update cookie if needed
-        if (Tools::getIntValue('id_employee') == $this->context->employee->id && ($passwd = Tools::getValue('passwd'))
+        if (Tools::getIntValue('id_employee') == $this->context->employee->id && Tools::getValue('passwd')
             && $object->passwd != $this->context->employee->passwd
         ) {
             $this->context->cookie->passwd = $this->context->employee->passwd = $object->passwd;
-            if (Tools::getValue('passwd_send_email')) {
-                $params = [
-                    '{email}'     => $object->email,
-                    '{lastname}'  => $object->lastname,
-                    '{firstname}' => $object->firstname,
-                    '{passwd}'    => $passwd,
-                ];
-                Mail::Send($object->id_lang, 'employee_password', Mail::l('Your new password', $object->id_lang), $params, $object->email, $object->firstname.' '.$object->lastname);
-            }
         }
+    }
+
+    /**
+     * Send an employee password reset link from the back office.
+     *
+     * @return void
+     *
+     * @throws PrestaShopException
+     */
+    protected function ajaxProcessSendPasswordReset()
+    {
+        $idEmployee = Tools::getIntValue('id_employee');
+        $employee = new Employee($idEmployee);
+        $actorId = (int) $this->context->employee->id;
+
+        if (!Validate::isLoadedObject($employee) || !$this->canResetEmployeePassword($employee)) {
+            Logger::addLog('Denied back-office employee password reset request.', 2, null, 'Employee', $idEmployee, true, $actorId);
+            $this->ajaxDie(json_encode([
+                'success' => 0,
+                'text'    => $this->l('You do not have permission to reset this employee password.'),
+            ]));
+        }
+
+        // Record every authorized click as an informational audit event. The
+        // acting employee is stored separately by Logger and no token is logged.
+        Logger::addLog('Employee password reset link requested from the back office.', 1, null, 'Employee', $idEmployee, true, $actorId);
+
+        $result = $this->sendEmployeePasswordSetupEmail($employee, true);
+        if ($result !== 'sent') {
+            if ($result === 'prepare' || $result === 'mail') {
+                Logger::addLog('Failed to send an employee password reset email.', 3, null, 'Employee', $idEmployee, true, $actorId);
+            }
+            $this->ajaxDie(json_encode([
+                'success' => 0,
+                'text'    => $this->getEmployeePasswordEmailFailureMessage($result),
+            ]));
+        }
+
+        $this->ajaxDie(json_encode([
+            'success' => 1,
+            'text'    => $this->l('A password reset link has been sent to the employee.'),
+        ]));
+    }
+
+    /**
+     * Issue and send an employee password setup link.
+     *
+     * @param Employee $employee
+     * @param bool $enforceCooldown
+     *
+     * @return string One of sent, inactive, shop, cooldown, prepare, or mail.
+     *
+     * @throws PrestaShopException
+     */
+    protected function sendEmployeePasswordSetupEmail(Employee $employee, $enforceCooldown)
+    {
+        if (!Validate::isLoadedObject($employee) || !$employee->active) {
+            return 'inactive';
+        }
+
+        $associatedShops = $employee->getAssociatedShops();
+        if (!$associatedShops && !$employee->isSuperAdmin()) {
+            return 'shop';
+        }
+
+        $previousPasswordGenerationTime = $employee->last_passwd_gen;
+        $nextEmailTime = strtotime($previousPasswordGenerationTime.'+'.Configuration::get('PS_PASSWD_TIME_BACK').' minutes');
+        if ($enforceCooldown && $nextEmailTime >= time()) {
+            return 'cooldown';
+        }
+
+        $employee->last_passwd_gen = date('Y-m-d H:i:s');
+        $employee->setFieldsToUpdate(['last_passwd_gen' => true]);
+        if (!$employee->update()) {
+            return 'prepare';
+        }
+
+        $idShop = $associatedShops ? (int) min($associatedShops) : (int) $this->context->shop->id;
+        $url = $this->context->link->getPageLink(
+            'employee-password',
+            true,
+            (int) $employee->id_lang,
+            http_build_query([
+                'token'       => $employee->getPasswordResetToken(),
+                'id_employee' => (int) $employee->id,
+            ], '', '&'),
+            false,
+            $idShop
+        );
+        $params = [
+            '{email}'     => $employee->email,
+            '{lastname}'  => $employee->lastname,
+            '{firstname}' => $employee->firstname,
+            '{url}'       => $url,
+            '{validity}'  => Employee::PASSWORD_RESET_TOKEN_VALIDITY,
+        ];
+
+        $sent = Mail::Send(
+            $employee->id_lang,
+            'employee_password',
+            Mail::l('Set your employee account password', $employee->id_lang),
+            $params,
+            $employee->email,
+            $employee->firstname.' '.$employee->lastname,
+            null,
+            null,
+            null,
+            null,
+            _PS_MAIL_DIR_,
+            false,
+            $idShop
+        );
+        if (!$sent) {
+            // Invalidate the unsent token and allow an immediate retry.
+            $employee->last_passwd_gen = $previousPasswordGenerationTime;
+            $employee->setFieldsToUpdate(['last_passwd_gen' => true]);
+            $employee->update();
+
+            return 'mail';
+        }
+
+        return 'sent';
+    }
+
+    /**
+     * @param string $failure
+     * @param bool $invitation
+     *
+     * @return string
+     */
+    protected function getEmployeePasswordEmailFailureMessage($failure, $invitation = false)
+    {
+        switch ($failure) {
+            case 'inactive':
+                return $this->l('The employee account must be active before a password setup link can be sent.');
+            case 'shop':
+                return $this->l('This employee is not associated with an active shop.');
+            case 'cooldown':
+                return sprintf($this->l('A password reset link was already requested within the last %s minutes.'), Configuration::get('PS_PASSWD_TIME_BACK'));
+            case 'prepare':
+                return $this->l('The password reset request could not be prepared.');
+            default:
+                return $invitation
+                    ? $this->l('The employee was created, but the password setup email could not be sent. You can retry from the employee edit page.')
+                    : $this->l('The password reset email could not be sent.');
+        }
+    }
+
+    /**
+     * @param Employee $employee
+     *
+     * @return bool
+     */
+    protected function canResetEmployeePassword(Employee $employee)
+    {
+        $actor = $this->context->employee;
+
+        return $this->hasEditPermission()
+            && Validate::isLoadedObject($actor)
+            && Validate::isLoadedObject($employee)
+            && $employee->active
+            && (int) $actor->id !== (int) $employee->id
+            && (!$employee->isSuperAdmin() || $actor->isSuperAdmin());
+    }
+
+    /**
+     * @param Employee $employee
+     *
+     * @return string
+     *
+     * @throws PrestaShopException
+     * @throws SmartyException
+     */
+    protected function renderEmployeePasswordResetButton(Employee $employee)
+    {
+        $template = $this->createTemplate('controllers/employees/password_reset.tpl');
+        $template->assign([
+            'employee_password_reset_url' => $this->context->link->getAdminLink('AdminEmployees'),
+            'employee_password_reset_id'  => (int) $employee->id,
+        ]);
+
+        return $template->fetch();
     }
 
     /**
