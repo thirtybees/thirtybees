@@ -181,22 +181,6 @@ class SearchCore
             return ($ajax ? [] : ['total' => 0, 'result' => []]);
         }
 
-        $score = '';
-        $scoreJoin = '';
-        if (is_array($scoreArray) && !empty($scoreArray)) {
-            // sum the weights of all products in one go, a subquery per product is slow when many products match
-            $score = ', search_score.`position`';
-            $scoreJoin = 'LEFT JOIN (
-					SELECT si.id_product, SUM(si.weight) AS `position`
-					FROM '._DB_PREFIX_.'search_word sw
-					INNER JOIN '._DB_PREFIX_.'search_index si ON sw.id_word = si.id_word
-					WHERE sw.id_lang = '.(int) $idLang.'
-						AND sw.id_shop = '.(int) $context->shop->id.'
-						AND ('.implode(' OR ', $scoreArray).')
-					GROUP BY si.id_product
-				) search_score ON (search_score.`id_product` = p.`id_product`)';
-        }
-
         $searchSql = (new DbQuery())
             ->select("DISTINCT `cp`.`id_product`")
             ->from('category_product', 'cp')
@@ -252,9 +236,31 @@ class SearchCore
         }
         $productPool = ((strpos($productPool, ',') === false) ? (' = '.(int) $productPool.' ') : (' IN ('.rtrim($productPool, ',').') '));
 
+        // Sum the weights of the words per product in one query. A subquery per product was slow when many products match.
+        $scores = [];
+        if ($scoreArray) {
+            $scoreRows = $db->getArray(
+                'SELECT si.`id_product`, SUM(si.`weight`) AS `position`
+				FROM `'._DB_PREFIX_.'search_word` sw
+				INNER JOIN `'._DB_PREFIX_.'search_index` si ON sw.`id_word` = si.`id_word`
+				WHERE sw.`id_lang` = '.(int) $idLang.'
+					AND sw.`id_shop` = '.(int) $context->shop->id.'
+					AND si.`id_product` '.$productPool.'
+					AND ('.implode(' OR ', $scoreArray).')
+				GROUP BY si.`id_product`'
+            );
+            foreach ($scoreRows as $row) {
+                $scores[(int) $row['id_product']] = $row['position'];
+            }
+        }
+
         if ($ajax) {
-            $sql = 'SELECT DISTINCT p.id_product, pl.name pname, cl.name cname,
-						cl.link_rewrite crewrite, pl.link_rewrite prewrite '.$score.'
+            $products = [];
+            // Load the best products only, a few at a time in case one of them has no name or category in this language
+            foreach (array_chunk(static::sortByScore($eligibleProducts, $scores, 'desc'), 20) as $chunk) {
+                $rows = $db->getArray(
+                    'SELECT DISTINCT p.id_product, pl.name pname, cl.name cname,
+						cl.link_rewrite crewrite, pl.link_rewrite prewrite
 					FROM '._DB_PREFIX_.'product p
 					INNER JOIN `'._DB_PREFIX_.'product_lang` pl ON (
 						p.`id_product` = pl.`id_product`
@@ -265,13 +271,18 @@ class SearchCore
 						product_shop.`id_category_default` = cl.`id_category`
 						AND cl.`id_lang` = '.(int) $idLang.Shop::addSqlRestrictionOnLang('cl').'
 					)
-					'.$scoreJoin.'
-					WHERE p.`id_product` '.$productPool.'
-					ORDER BY position DESC LIMIT 10';
+					WHERE p.`id_product` IN ('.implode(',', $chunk).')'
+                );
+                foreach (static::orderRows($rows, $chunk, $scores) as $row) {
+                    $products[] = $row;
+                    if (count($products) === 10) {
+                        return $products;
+                    }
+                }
+            }
 
-            return $db->getArray($sql);
+            return $products;
         }
-
         if (strpos($orderBy, '.') > 0) {
             $orderBy = explode('.', $orderBy);
             $orderBy = pSQL($orderBy[0]).'.`'.pSQL($orderBy[1]).'`';
@@ -284,7 +295,7 @@ class SearchCore
         }
         $sql = 'SELECT p.*, product_shop.*, stock.out_of_stock, IFNULL(stock.quantity, 0) as quantity,
 				pl.`description_short`, pl.`available_now`, pl.`available_later`, pl.`link_rewrite`, pl.`name`,
-			 image_shop.`id_image` id_image, il.`legend`, m.`name` manufacturer_name '.$score.',
+			 image_shop.`id_image` id_image, il.`legend`, m.`name` manufacturer_name,
 				DATEDIFF(
 					p.`date_add`,
 					DATE_SUB(
@@ -305,12 +316,20 @@ class SearchCore
 				LEFT JOIN `'._DB_PREFIX_.'image_shop` image_shop
 					ON (image_shop.`id_product` = p.`id_product` AND image_shop.cover=1 AND image_shop.id_shop='.(int) $context->shop->id.')
 				LEFT JOIN `'._DB_PREFIX_.'image_lang` il ON (image_shop.`id_image` = il.`id_image` AND il.`id_lang` = '.(int) $idLang.')
-				'.$scoreJoin.'
-				WHERE p.`id_product` '.$productPool.'
+				WHERE p.`id_product` ';
+        if ($orderBy === 'position') {
+            // sorted by score: load only the products of this page
+            $pageProducts = array_slice(static::sortByScore($eligibleProducts, $scores, $orderWay), ($pageNumber - 1) * $pageSize, $pageSize);
+            $result = $pageProducts
+                ? static::orderRows($db->getArray($sql.'IN ('.implode(',', $pageProducts).') GROUP BY product_shop.id_product'), $pageProducts, $scores)
+                : [];
+        } else {
+            $sql .= $productPool.'
 				GROUP BY product_shop.id_product
 				'.($orderBy ? 'ORDER BY  '.$alias.$orderBy : '').($orderWay ? ' '.$orderWay : '').'
 				LIMIT '.(int) (($pageNumber - 1) * $pageSize).','.(int) $pageSize;
-        $result = $db->getArray($sql);
+            $result = static::orderRows($db->getArray($sql), null, $scores);
+        }
 
         // the pool only holds active products of this shop, so the product tables are not needed to count them
         $sql = 'SELECT COUNT(*)
@@ -326,6 +345,60 @@ class SearchCore
         }
 
         return ['total' => $total, 'result' => $resultProperties];
+    }
+
+    /**
+     * Sorts product ids by search score, products with the same score by id
+     *
+     * @param int[] $idProducts
+     * @param array $scores score per product id
+     * @param string $orderWay asc or desc
+     *
+     * @return int[]
+     */
+    protected static function sortByScore(array $idProducts, array $scores, $orderWay)
+    {
+        $idProducts = array_map('intval', array_values($idProducts));
+        $desc = strtolower((string) $orderWay) !== 'asc';
+        usort($idProducts, function ($a, $b) use ($scores, $desc) {
+            $scoreA = (float) ($scores[$a] ?? 0);
+            $scoreB = (float) ($scores[$b] ?? 0);
+            if ($scoreA != $scoreB) {
+                return ($desc ? $scoreB <=> $scoreA : $scoreA <=> $scoreB);
+            }
+            return $a <=> $b;
+        });
+
+        return $idProducts;
+    }
+
+    /**
+     * Adds the score to product rows and puts them in the order of $idProducts
+     *
+     * @param array $rows rows with an id_product
+     * @param int[]|null $idProducts wanted order, null keeps the order of the rows
+     * @param array $scores score per product id
+     *
+     * @return array
+     */
+    protected static function orderRows(array $rows, $idProducts, array $scores)
+    {
+        $byId = [];
+        foreach ($rows as $row) {
+            $row['position'] = $scores[(int) $row['id_product']] ?? null;
+            $byId[(int) $row['id_product']] = $row;
+        }
+        if ($idProducts === null) {
+            return array_values($byId);
+        }
+        $ordered = [];
+        foreach ($idProducts as $idProduct) {
+            if (isset($byId[$idProduct])) {
+                $ordered[] = $byId[$idProduct];
+            }
+        }
+
+        return $ordered;
     }
 
     /**
