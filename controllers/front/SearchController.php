@@ -66,6 +66,23 @@ class SearchControllerCore extends FrontController
     }
 
     /**
+     * Sets the sort order. In search results 'position' is the relevance, so without a
+     * chosen order the best matches come first.
+     *
+     * @return void
+     *
+     * @throws PrestaShopException
+     */
+    public function productSort()
+    {
+        parent::productSort();
+        if ($this->orderBy === 'position' && !Tools::getValue('orderway')) {
+            $this->orderWay = 'desc';
+            $this->context->smarty->assign('orderway', $this->orderWay);
+        }
+    }
+
+    /**
      * Assign template vars related to page content
      *
      * @return void
