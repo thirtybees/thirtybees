@@ -2665,7 +2665,10 @@ class ToolsCore
                 }
             }
             $content = curl_exec($curl);
-            curl_close($curl);
+
+			if (PHP_VERSION_ID < 80000) {
+				curl_close($curl);
+			}
 
             return $content;
         } elseif (ini_get('allow_url_fopen')) {
