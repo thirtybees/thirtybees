@@ -81,6 +81,13 @@ class AdminCustomerPreferencesControllerCore extends AdminController
                         'cast'       => 'intval',
                         'type'       => 'bool',
                     ],
+                    'TB_HIDE_ADDRESS_OTHER'        => [
+                        'title'      => $this->l('Hide additional information in address forms'),
+                        'hint'       => $this->l('Customers cannot enter additional information with a new address. The field stays visible when it is required, and when the address already contains additional information.'),
+                        'validation' => 'isBool',
+                        'cast'       => 'intval',
+                        'type'       => 'bool',
+                    ],
                     'PS_CART_FOLLOWING'            => [
                         'title'      => $this->l('Re-display cart at login'),
                         'hint'       => $this->l('After a customer logs in, you can recall and display the content of his/her last shopping cart.'),
