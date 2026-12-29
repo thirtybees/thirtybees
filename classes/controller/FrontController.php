@@ -867,6 +867,25 @@ class FrontControllerCore extends Controller
     }
 
     /**
+     * Hides the field for additional information in address forms, when the merchant chose that.
+     *
+     * Themes print this field themselves, outside of the address format of the country. A style
+     * sheet works in every theme, and the form still submits the field.
+     *
+     * @return void
+     *
+     * @throws PrestaShopDatabaseException
+     * @throws PrestaShopException
+     */
+    protected function hideAddressOtherField()
+    {
+        // Customers could not submit the form when a required field is hidden.
+        if (Configuration::get('TB_HIDE_ADDRESS_OTHER') && !in_array('other', AddressFormat::getFieldsRequired())) {
+            $this->addCSS(_PS_CSS_DIR_.'hide-address-other.css');
+        }
+    }
+
+    /**
      * Sets controller CSS and JS files.
      *
      * @return void

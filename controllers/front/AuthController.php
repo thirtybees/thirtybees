@@ -86,6 +86,7 @@ class AuthControllerCore extends FrontController
                 _PS_JS_DIR_.'validate.js',
             ]
         );
+        $this->hideAddressOtherField();
     }
 
     /**

@@ -1,0 +1,12 @@
+label[for="other"],
+label[for="other_invoice"],
+textarea[name="other"],
+textarea[name="other_invoice"] {
+  display: none !important;
+}
+
+/* The margin of the row, for browsers that know :has() */
+.form-group:has(> textarea[name="other"]),
+.form-group:has(> textarea[name="other_invoice"]) {
+  display: none !important;
+}

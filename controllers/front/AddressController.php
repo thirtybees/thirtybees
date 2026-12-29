@@ -66,6 +66,10 @@ class AddressControllerCore extends FrontController
                 _PS_JS_DIR_.'validate.js',
             ]
         );
+        // Text that is already there is used for every order, so the customer must be able to change it.
+        if (!$this->_address || !$this->_address->other) {
+            $this->hideAddressOtherField();
+        }
     }
 
     /**
