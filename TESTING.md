@@ -89,6 +89,13 @@ You can run tests suites using following commands:
 ./vendor/bin/codecept run Integration -c codeception.local.yml
 ```
 
+Run the webservice shop-authorization regression tests using the same installed
+test shop and database configuration:
+
+```
+./vendor/bin/codecept run Integration WebserviceAuthorizationTest.php -c codeception.local.yml
+```
+
 ### Functional tests
 ```
 ./vendor/bin/codecept run Functional -c codeception.local.yml

@@ -1481,7 +1481,9 @@ abstract class ObjectModelCore implements Core_Foundation_Database_EntityInterfa
                 $multiShopJoin = ' LEFT JOIN `'._DB_PREFIX_.bqSQL($this->def['table']).'_'.bqSQL($assoc['type']).'`
 										AS `multi_shop_'.bqSQL($this->def['table']).'`
 										ON (main.`'.bqSQL($this->def['primary']).'` = `multi_shop_'.bqSQL($this->def['table']).'`.`'.bqSQL($this->def['primary']).'`)';
-                $sqlFilter = 'AND `multi_shop_'.bqSQL($this->def['table']).'`.id_shop = '.Context::getContext()->shop->id.' '.$sqlFilter;
+                $shopIds = array_map('intval', WebserviceRequest::getInstance()->getShopIds());
+                $shopFilter = $shopIds ? '`multi_shop_'.bqSQL($this->def['table']).'`.id_shop IN ('.implode(', ', $shopIds).')' : '0';
+                $sqlFilter = 'AND '.$shopFilter.' '.$sqlFilter;
                 $sqlJoin = $multiShopJoin.' '.$sqlJoin;
             } else {
                 $or = [];
@@ -1489,7 +1491,7 @@ abstract class ObjectModelCore implements Core_Foundation_Database_EntityInterfa
                     $or[] = '(main.id_shop = ' . (int)$idShop . (isset($this->def['fields']['id_shop_group']) ? ' OR (id_shop = 0 AND id_shop_group=' . (int)Shop::getGroupFromShop((int)$idShop) . ')' : '') . ')';
                 }
 
-                $prepend = '';
+                $prepend = 'AND 0';
                 if ($or) {
                     $prepend = 'AND ('.implode('OR', $or).')';
                 }
