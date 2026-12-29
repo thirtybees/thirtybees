@@ -820,18 +820,19 @@ class WebserviceRequestCore
      */
     protected function shopHasRight($key)
     {
-        $sql = 'SELECT 1
-				FROM '._DB_PREFIX_.'webservice_account wsa LEFT JOIN '._DB_PREFIX_.'webservice_account_shop wsas ON (wsa.id_webservice_account = wsas.id_webservice_account)
-				WHERE wsa.key = \''.pSQL($key).'\'';
+        $shopIds = array_unique(array_map('intval', $this->getShopIds()));
+        if (!$shopIds) {
+            $this->setError(403, 'No permission for this key on this shop', 132);
+            return false;
+        }
 
-        $OR = [];
-        foreach ($this->getShopIds() as $shopId) {
-            $OR[] = ' wsas.id_shop = ' . (int)$shopId . ' ';
-        }
-        if ($OR) {
-            $sql .= ' AND (' . implode('OR', $OR) . ') ';
-        }
-        if (!Db::readOnly()->getValue($sql)) {
+        $sql = 'SELECT COUNT(DISTINCT wsas.id_shop)
+				FROM '._DB_PREFIX_.'webservice_account wsa LEFT JOIN '._DB_PREFIX_.'webservice_account_shop wsas ON (wsa.id_webservice_account = wsas.id_webservice_account)
+				WHERE wsa.key = \''.pSQL($key).'\'
+                AND wsas.id_shop IN ('.implode(', ', $shopIds).')';
+
+        // Every selected shop must be granted, including all/group selections.
+        if ((int)Db::readOnly()->getValue($sql) !== count($shopIds)) {
             $this->setError(403, 'No permission for this key on this shop', 132);
 
             return false;
@@ -855,7 +856,7 @@ class WebserviceRequestCore
         }
 
         if (isset($params['id_shop'])) {
-            if ($params['id_shop'] != 'all' && is_numeric($params['id_shop'])) {
+            if ($params['id_shop'] != 'all' && is_numeric($params['id_shop']) && Shop::getShop((int)$params['id_shop'])) {
                 Shop::setContext(Shop::CONTEXT_SHOP, (int) $params['id_shop']);
                 static::$shopIDs[] = (int)$params['id_shop'];
 
@@ -1294,15 +1295,15 @@ class WebserviceRequestCore
         $filters = $this->manageFilters();
 
         if (is_array($filters)) {
-            $this->resourceConfiguration['retrieveData']['params'][] = $filters['sql_join'];
-            $this->resourceConfiguration['retrieveData']['params'][] = $filters['sql_filter'];
-            $this->resourceConfiguration['retrieveData']['params'][] = $filters['sql_sort'];
-            $this->resourceConfiguration['retrieveData']['params'][] = $filters['sql_limit'];
+            $retrieveData = $this->resourceConfiguration['retrieveData'];
+            $retrieveData['params'][] = $filters['sql_join'];
+            $retrieveData['params'][] = $filters['sql_filter'];
+            $retrieveData['params'][] = $filters['sql_sort'];
+            $retrieveData['params'][] = $filters['sql_limit'];
             //list entities
 
-            $retrieveData = $this->resourceConfiguration['retrieveData'];
             $tmp = new $retrieveData['className']();
-            $sqlObjects = call_user_func_array([$tmp, $this->resourceConfiguration['retrieveData']['retrieveMethod']], $this->resourceConfiguration['retrieveData']['params']);
+            $sqlObjects = call_user_func_array([$tmp, $retrieveData['retrieveMethod']], $retrieveData['params']);
             if ($sqlObjects) {
                 foreach ($sqlObjects as $sqlObject) {
                     if ($this->fieldsToDisplay == 'minimum') {
@@ -1333,38 +1334,12 @@ class WebserviceRequestCore
 
         //get entity details
         $retrieveData = $this->resourceConfiguration['retrieveData'];
+        if (!$this->checkObjectShopAccess((int)$this->urlSegment[1])) {
+            return [];
+        }
         $object = new $retrieveData['className']((int) $this->urlSegment[1]);
         if ($object->id) {
             $objects[] = $object;
-            // Check if Object is accessible for this/those id_shop
-            $assoc = Shop::getAssoTable($this->resourceConfiguration['retrieveData']['table']);
-            if ($assoc !== false) {
-                $checkShopGroup = false;
-
-                $sql = 'SELECT 1
-	 						FROM `'.bqSQL(_DB_PREFIX_.$retrieveData['table']);
-                if ($assoc['type'] != 'fk_shop') {
-                    $sql .= '_'.$assoc['type'];
-                } else {
-                    $def = ObjectModel::getDefinition($this->resourceConfiguration['retrieveData']['className']);
-                    if (isset($def['fields']['id_shop_group'])) {
-                        $checkShopGroup = true;
-                    }
-                }
-                $sql .= '`';
-
-                $OR = [];
-                foreach ($this->getShopIds() as $idShop) {
-                    $OR[] = ' (id_shop = '.(int) $idShop.($checkShopGroup ? ' OR (id_shop = 0 AND id_shop_group='.(int) Shop::getGroupFromShop((int) $idShop).')' : '').') ';
-                }
-
-                $shopCond = $OR ? ('(' . implode('OR', $OR) . ')') : '1';
-
-                $check = ' WHERE '.$shopCond.' AND `'.bqSQL($this->resourceConfiguration['fields']['id']['sqlId']).'` = '.(int) $this->urlSegment[1];
-                if (!Db::readOnly()->getValue($sql.$check)) {
-                    $this->setError(404, 'This '.$this->resourceConfiguration['retrieveData']['className'].' ('.(int) $this->urlSegment[1].') does not exists on this shop', 131);
-                }
-            }
 
             return $objects;
         }
@@ -1375,6 +1350,69 @@ class WebserviceRequestCore
         }
 
         return [];
+    }
+
+    /**
+     * Apply the resource's collection restrictions to individual IDs as well.
+     * This preserves model-specific rules such as shared customer/order groups.
+     * Request filters, display options and schema selection cannot weaken it.
+     *
+     * @param int $id
+     * @return bool
+     * @throws PrestaShopException
+     */
+    protected function checkObjectShopAccess($id)
+    {
+        $retrieveData = $this->resourceConfiguration['retrieveData'];
+        $primary = $this->resourceConfiguration['fields']['id']['sqlId'];
+        $alias = $retrieveData['tableAlias'] ?? 'main';
+        $params = $retrieveData['params'];
+        $params[] = '';
+        $params[] = ' AND `'.bqSQL($alias).'`.`'.bqSQL($primary).'` = '.(int)$id;
+        $params[] = '';
+        $params[] = ' LIMIT 1';
+        $model = new $retrieveData['className']();
+        $rows = call_user_func_array([$model, $retrieveData['retrieveMethod']], $params);
+        foreach ($rows ?: [] as $row) {
+            if ((int)$row[$primary] === (int)$id) {
+                return true;
+            }
+        }
+
+        $this->setError(404, 'This '.$retrieveData['className'].' ('.(int)$id.') does not exist on this shop', 131);
+        return false;
+    }
+
+    /**
+     * Reject explicit ownership changes outside the authorized request scope.
+     * Unchanged ownership of intentionally shared objects remains valid.
+     *
+     * @param ObjectModel $object
+     * @param SimpleXMLElement $attributes
+     * @return bool
+     * @throws PrestaShopException
+     */
+    protected function checkXmlShopOwnership($object, $attributes)
+    {
+        $shopIds = array_map('intval', $this->getShopIds());
+        $groupIds = array_map(['Shop', 'getGroupFromShop'], $shopIds);
+        $allShops = $shopIds && !array_diff(Shop::getShops(true, null, true), $shopIds);
+        foreach ($this->resourceConfiguration['fields'] as $name => $field) {
+            $column = $field['sqlId'];
+            if (!in_array($column, ['id_shop', 'id_shop_group']) || !isset($attributes->$name)) {
+                continue;
+            }
+            $id = (int)$attributes->$name;
+            if ($this->method === 'PUT' && property_exists($object, $column) && $id === (int)$object->$column) {
+                continue;
+            }
+            $allowed = $column === 'id_shop' ? $shopIds : array_map('intval', $groupIds);
+            if (!in_array($id, $allowed, true) && !($id === 0 && $allShops)) {
+                $this->setError(403, 'No permission to assign this resource to the requested shop', 132);
+                return false;
+            }
+        }
+        return true;
     }
 
     /**
@@ -1452,6 +1490,9 @@ class WebserviceRequestCore
         }
         if (!empty($ids)) {
             foreach ($ids as $id) {
+                if (!$this->checkObjectShopAccess((int)$id)) {
+                    return;
+                }
                 $retrieveData = $this->resourceConfiguration['retrieveData'];
                 $object = new $retrieveData['className']((int) $id);
                 if (!$object->id) {
@@ -1535,6 +1576,8 @@ class WebserviceRequestCore
             return false;
         }
 
+        // Check the whole batch before invoking any setters, modifiers or writes.
+        $objectsToSave = [];
         foreach ($xmlEntities as $xmlEntity) {
             /** @var SimpleXMLElement $xmlEntity */
             $attributes = $xmlEntity->children();
@@ -1544,6 +1587,9 @@ class WebserviceRequestCore
             if ($this->method == 'POST') {
                 $object = new $retrieveData['className']();
             } elseif ($this->method == 'PUT') {
+                if (!$this->checkObjectShopAccess((int)$attributes->id)) {
+                    return false;
+                }
                 $object = new $retrieveData['className']((int) $attributes->id);
                 if (!$object->id) {
                     $this->setError(404, 'Invalid ID', 92);
@@ -1551,6 +1597,15 @@ class WebserviceRequestCore
                     return false;
                 }
             }
+            if (!$this->checkXmlShopOwnership($object, $attributes)) {
+                return false;
+            }
+            $objectsToSave[] = [$xmlEntity, $object];
+        }
+
+        foreach ($objectsToSave as [$xmlEntity, $object]) {
+            $attributes = $xmlEntity->children();
+            $object->id_shop_list = $this->getShopIds();
             $this->objects[] = $object;
             $i18n = false;
             // attributes
@@ -1559,6 +1614,11 @@ class WebserviceRequestCore
 
                 if ($fieldName == 'id') {
                     $sqlId = $fieldName;
+                }
+
+                // An omitted ownership field must not clear an existing owner.
+                if ($this->method === 'PUT' && in_array($sqlId, ['id_shop', 'id_shop_group']) && !isset($attributes->$fieldName)) {
+                    continue;
                 }
                 if (isset($attributes->$fieldName) && isset($fieldProperties['sqlId']) && (!isset($fieldProperties['i18n']) || !$fieldProperties['i18n'])) {
                     if (isset($fieldProperties['setter'])) {
@@ -1595,6 +1655,18 @@ class WebserviceRequestCore
                         $object->{$fieldName} = (string) $attributes->$fieldName;
                     }
                 }
+            }
+
+            if ($this->method === 'POST') {
+                $shopIds = $this->getShopIds();
+                if (!isset($attributes->id_shop)) {
+                    $object->id_shop = (int)reset($shopIds);
+                }
+                if (property_exists($object, 'id_shop_group') && !isset($attributes->id_shop_group)) {
+                    $object->id_shop_group = (int)Shop::getGroupFromShop($object->id_shop);
+                }
+            } elseif (isset($attributes->id_shop) && (int)$object->id_shop > 0 && property_exists($object, 'id_shop_group') && !isset($attributes->id_shop_group)) {
+                $object->id_shop_group = (int)Shop::getGroupFromShop($object->id_shop);
             }
 
             // Apply the modifiers if they exist
