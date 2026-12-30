@@ -2421,6 +2421,10 @@ class AdminOrdersControllerCore extends AdminController
             $specificPrice->from = '0000-00-00 00:00:00';
             $specificPrice->to = '0000-00-00 00:00:00';
             $specificPrice->add();
+
+            // updateQty() above has already cached the product with its regular price. Without
+            // a refresh the order line gets that price, while the totals use the entered one.
+            $cart->getProducts(true);
         }
 
         // If order is valid, we can create a new invoice or edit an existing invoice
