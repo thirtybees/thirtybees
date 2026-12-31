@@ -80,10 +80,6 @@ class ContactControllerCore extends FrontController
                 $this->errors[] = Tools::displayError('Bad file extension');
             } else {
                 $customer = $this->context->customer;
-                if (!$customer->id) {
-                    $customer->getByEmail($from);
-                }
-
                 $idOrder = (int) $this->getOrder($customer);
 
                 $conn = Db::readOnly();
@@ -482,26 +478,49 @@ class ContactControllerCore extends FrontController
     protected function resolveCustomerThreadId(string $from, int $idOrder, Customer $customer, int $idContact)
     {
         $conn = Db::readOnly();
+        $authenticatedCustomer = $customer->isLogged();
 
-        // first, check explicitly provided customer thread id
+        // First, check the explicitly provided customer thread ID. A thread token
+        // authorizes guest replies; an authenticated customer can also reply to
+        // a thread assigned to their account.
         $idCustomerThread = Tools::getIntValue('id_customer_thread');
         if ($idCustomerThread) {
-            // verify token value
-            $tokenMatches = (bool)$conn->getValue(
+            $token = Tools::getValue('token');
+            $authorization = [];
+            if (is_string($token) && $token !== '') {
+                $authorization[] = 'ct.`token` = \'' . pSQL($token) . '\'';
+            }
+            if ($authenticatedCustomer) {
+                $authorization[] = 'ct.`id_customer` = ' . (int)$customer->id;
+            }
+            if ($authorization && $conn->getValue(
                 (new DbQuery())
                     ->select('ct.`id_customer_thread`')
                     ->from('customer_thread', 'ct')
                     ->where('ct.`id_customer_thread` = ' . (int)$idCustomerThread)
                     ->where('ct.`id_shop` = ' . (int)$this->context->shop->id)
-                    ->where('ct.`token` = \'' . pSQL(Tools::getValue('token')) . '\'')
-            );
-            if ($tokenMatches) {
+                    ->where('(' . implode(' OR ', $authorization) . ')')
+            )) {
                 return $idCustomerThread;
             }
         }
 
-        // find customer thread by combination of from address and order id
-        $idCustomerThread = CustomerThread::getIdCustomerThreadByEmailAndIdOrder($from, $idOrder);
+        // An email address supplied by an anonymous visitor does not prove thread
+        // ownership. Without a valid token, always create a new guest thread.
+        if (!$authenticatedCustomer) {
+            return 0;
+        }
+
+        // Find an authenticated customer's thread in the current shop.
+        $idCustomerThread = (int)$conn->getValue(
+            (new DbQuery())
+                ->select('ct.`id_customer_thread`')
+                ->from('customer_thread', 'ct')
+                ->where('ct.`email` = \'' . pSQL($from) . '\'')
+                ->where('ct.`id_order` = ' . (int)$idOrder)
+                ->where('ct.`id_customer` = ' . (int)$customer->id)
+                ->where('ct.`id_shop` = ' . (int)$this->context->shop->id)
+        );
         if ($idCustomerThread) {
             return $idCustomerThread;
         }
@@ -514,7 +533,7 @@ class ContactControllerCore extends FrontController
                 ->from('customer_thread', 'ct')
                 ->where('ct.`email` = \'' . pSQL($from) . '\'')
                 ->where('ct.`id_shop` = ' . (int)$this->context->shop->id)
-                ->where('(' . ($customer->id ? 'id_customer = ' . (int)$customer->id . ' OR ' : '') . ' id_order = ' . (int)$idOrder . ')')
+                ->where('ct.`id_customer` = ' . (int)$customer->id)
         );
         $score = 0;
         foreach ($fields as $row) {
