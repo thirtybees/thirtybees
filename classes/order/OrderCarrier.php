@@ -138,11 +138,9 @@ class OrderCarrierCore extends ObjectModel
 
             $sendMailResult = false;
             if ($sendMail) {
-                $followup = (string)$this->tracking_number;
-                $followup_url = $carrier->getTrackingUrl($orderObject, $followup);
-                if (empty($followup_url)) {
-                    $followup_url = '#';
-                }
+                $trackingUrl = $carrier->getTrackingUrl($orderObject, (string)$this->tracking_number);
+                $followup = $trackingUrl ?: $this->tracking_number;
+                $followup_url = $trackingUrl ?: '#';
 
                 $templateVars = [
                     '{followup}' => $followup,
