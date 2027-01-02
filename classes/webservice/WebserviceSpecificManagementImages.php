@@ -740,12 +740,43 @@ class WebserviceSpecificManagementImagesCore implements WebserviceSpecificManage
     }
 
     /**
+     * @return int[]
+     *
+     * @throws PrestaShopDatabaseException
+     * @throws PrestaShopException
+     */
+    protected function getCustomizationShopIds()
+    {
+        $requestedShopIds = array_map('intval', $this->wsObject->getShopIds());
+        if (!$requestedShopIds) {
+            return [];
+        }
+
+        $key = $this->wsObject->getWebserviceKey();
+        $rows = Db::readOnly()->getArray(
+            (new DbQuery())
+                ->select('`id_shop`')
+                ->from('webservice_account_shop')
+                ->where('`id_webservice_account` = '.(int) $key->id)
+                ->where('`id_shop` IN ('.implode(',', $requestedShopIds).')')
+        );
+        $shopIds = [];
+        foreach ($rows ?: [] as $row) {
+            $shopIds[] = (int) $row['id_shop'];
+        }
+
+        return $shopIds;
+    }
+
+    /**
+     * @param int[] $shopIds
+     *
      * @return array
      *
      * @throws PrestaShopDatabaseException
      * @throws PrestaShopException
      */
-    protected function getCustomizations()
+    protected function getCustomizations(array $shopIds)
     {
         $customizations = [];
         if (!$results = Db::readOnly()->getArray(
@@ -753,8 +784,10 @@ class WebserviceSpecificManagementImagesCore implements WebserviceSpecificManage
 			SELECT DISTINCT c.`id_customization`
 			FROM `'._DB_PREFIX_.'customization` c
 			NATURAL JOIN `'._DB_PREFIX_.'customization_field` cf
+			INNER JOIN `'._DB_PREFIX_.'cart` ca ON ca.`id_cart` = c.`id_cart`
 			WHERE c.`id_cart` = '.(int) $this->wsObject->urlSegment[2].'
-			AND type = 0'
+			AND cf.`type` = 0
+			AND ca.`id_shop` IN ('.implode(',', $shopIds).')'
         )
         ) {
             return [];
@@ -776,8 +809,30 @@ class WebserviceSpecificManagementImagesCore implements WebserviceSpecificManage
     {
         $normalImageSizes = ImageType::getImagesTypes($this->imageType);
         $connection = Db::readOnly();
+        $shopIds = $this->getCustomizationShopIds();
+        if (!$shopIds) {
+            throw new WebserviceException('No permission for this key on this shop', [132, 403]);
+        }
+        if (!empty($this->wsObject->urlSegment[3])) {
+            $accessible = $connection->getValue(
+                (new DbQuery())
+                    ->select('1')
+                    ->from('customization', 'cu')
+                    ->innerJoin('cart', 'ca', 'ca.`id_cart` = cu.`id_cart`')
+                    ->where('cu.`id_cart` = '.(int) $this->wsObject->urlSegment[2])
+                    ->where('cu.`id_customization` = '.(int) $this->wsObject->urlSegment[3])
+                    ->where('ca.`id_shop` IN ('.implode(',', $shopIds).')')
+            );
+            if (!$accessible) {
+                throw new WebserviceException('Customization does not exist', [61, 500]);
+            }
+        }
         if (empty($this->wsObject->urlSegment[2])) {
-            $results = $connection->getArray('SELECT DISTINCT `id_cart` FROM `'._DB_PREFIX_.'customization`');
+            $results = $connection->getArray(
+                'SELECT DISTINCT cu.`id_cart` FROM `'._DB_PREFIX_.'customization` cu
+                INNER JOIN `'._DB_PREFIX_.'cart` ca ON ca.`id_cart` = cu.`id_cart`
+                WHERE ca.`id_shop` IN ('.implode(',', $shopIds).')'
+            );
             $ids = [];
             foreach ($results as $result) {
                 $ids[] = $result['id_cart'];
@@ -792,7 +847,7 @@ class WebserviceSpecificManagementImagesCore implements WebserviceSpecificManage
             return true;
         } elseif (empty($this->wsObject->urlSegment[3])) {
             $this->output .= $this->objOutput->getObjectRender()->renderNodeHeader('customizations', []);
-            $customizations = $this->getCustomizations();
+            $customizations = $this->getCustomizations($shopIds);
             foreach ($customizations as $id) {
                 $this->output .= $this->objOutput->getObjectRender()->renderNodeHeader('customization', [], ['id' => $id, 'xlink_resource' => $this->wsObject->wsUrl.'images/'.$this->imageType.'/'.$id], false);
             }
@@ -825,6 +880,7 @@ class WebserviceSpecificManagementImagesCore implements WebserviceSpecificManage
                         ->from('customized_data')
                         ->where('`id_customization` = '.(int) $this->wsObject->urlSegment[3])
                         ->where('`index` = '.(int) $this->wsObject->urlSegment[4])
+                        ->where('`type` = 0')
                 );
                 if (empty($results[0]) || empty($results[0]['value'])) {
                     throw new WebserviceException('This image does not exist on disk', [61, 500]);
@@ -834,7 +890,7 @@ class WebserviceSpecificManagementImagesCore implements WebserviceSpecificManage
                 return true;
             }
             if ($this->wsObject->method == 'POST') {
-                $customizations = $this->getCustomizations();
+                $customizations = $this->getCustomizations($shopIds);
                 if (!in_array((int) $this->wsObject->urlSegment[3], $customizations)) {
                     throw new WebserviceException('Customization does not exist', [61, 500]);
                 }
@@ -868,6 +924,7 @@ class WebserviceSpecificManagementImagesCore implements WebserviceSpecificManage
                     ->from('customized_data')
                     ->where('`id_customization` = '.(int) $this->wsObject->urlSegment[3])
                     ->where('`index` = '.(int) $this->wsObject->urlSegment[4])
+                    ->where('`type` = 0')
             );
             if (empty($results[0]) || empty($results[0]['value'])) {
                 throw new WebserviceException('This image does not exist on disk', [61, 500]);
