@@ -61,9 +61,11 @@ class AdminPdfControllerCore extends AdminController
         parent::initProcess();
         $this->checkCacheFolder();
         $action = Tools::getValue('submitAction');
-        if ($action && $this->context->employee->hasAccess(AdminOrdersController::class, Profile::PERMISSION_VIEW)) {
+        if ($action && $this->context->employee->isLoggedBack()
+            && $this->context->employee->hasAccess(AdminOrdersController::class, Profile::PERMISSION_VIEW)) {
             $this->action = $action;
         } else {
+            $this->action = null;
             $this->errors[] = Tools::displayError('You do not have permission to view this.');
         }
     }
@@ -119,6 +121,7 @@ class AdminPdfControllerCore extends AdminController
         }
 
         $orderInvoiceList = $order->getInvoicesCollection();
+        $this->assertPdfAccess($orderInvoiceList);
         Hook::triggerEvent('actionPDFInvoiceRender', ['order_invoice_list' => $orderInvoiceList]);
         $this->generatePDF($orderInvoiceList, PDF::TEMPLATE_INVOICE);
     }
@@ -134,11 +137,58 @@ class AdminPdfControllerCore extends AdminController
      */
     public function generatePDF($object, $template)
     {
+        $this->assertPdfAccess($object);
         $pdf = new PDF($object, $template, $this->context->smarty);
         if (Configuration::get('TB_DISPLAY_PDF_INLINE')) {
             $pdf->render("I");
         } else {
             $pdf->render();
+        }
+    }
+
+    /**
+     * Check every document before a PDF can render, including bulk selections.
+     *
+     * @param ObjectModel|ObjectModel[]|Iterator $object
+     *
+     * @throws PrestaShopException
+     */
+    protected function assertPdfAccess($object)
+    {
+        $employee = $this->context->employee;
+        if (!$employee || !$employee->isLoggedBack()
+            || !$employee->hasAccess(AdminOrdersController::class, Profile::PERMISSION_VIEW)) {
+            throw new PrestaShopException(Tools::displayError('You do not have permission to view this.'));
+        }
+
+        $orderShops = array_map('intval', Shop::getContextListShopID(Shop::SHARE_ORDER));
+        $contextShops = array_map('intval', Shop::getContextListShopID());
+        $documents = is_array($object) || $object instanceof Traversable ? $object : [$object];
+        foreach ($documents as $document) {
+            if ($document instanceof OrderInvoice || $document instanceof OrderSlip) {
+                $order = new Order((int) $document->id_order);
+                $idShop = Validate::isLoadedObject($order) ? (int) $order->id_shop : 0;
+                if (!$idShop || !$employee->hasAuthOnShop($idShop) || !in_array($idShop, $orderShops, true)) {
+                    throw new PrestaShopException(Tools::displayError('You do not have permission to view this.'));
+                }
+            } elseif ($document instanceof SupplyOrder) {
+                $warehouse = new Warehouse((int) $document->id_warehouse);
+                $allowed = false;
+                if (Validate::isLoadedObject($warehouse)) {
+                    foreach ($warehouse->getShops() as $shop) {
+                        $idShop = (int) $shop['id_shop'];
+                        if ($employee->hasAuthOnShop($idShop) && in_array($idShop, $contextShops, true)) {
+                            $allowed = true;
+                            break;
+                        }
+                    }
+                }
+                if (!$allowed) {
+                    throw new PrestaShopException(Tools::displayError('You do not have permission to view this.'));
+                }
+            } else {
+                throw new PrestaShopException(Tools::displayError('You do not have permission to view this.'));
+            }
         }
     }
 
@@ -161,6 +211,7 @@ class AdminPdfControllerCore extends AdminController
             throw new PrestaShopException(Tools::displayError('The order invoice cannot be found within your database.'));
         }
 
+        $this->assertPdfAccess($orderInvoice);
         Hook::triggerEvent('actionPDFInvoiceRender', ['order_invoice_list' => [$orderInvoice]]);
         $this->generatePDF($orderInvoice, PDF::TEMPLATE_INVOICE);
     }

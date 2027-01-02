@@ -40,8 +40,14 @@ include(_PS_ADMIN_DIR_.'/../config/config.inc.php');
  */
 Tools::displayFileAsDeprecated();
 
-if (!Context::getContext()->employee->id) {
-    Tools::redirectAdmin('index.php?controller=AdminLogin');
+$context = Context::getContext();
+$employee = $context->employee;
+if (!$employee || !$employee->isLoggedBack()) {
+    Tools::redirectAdmin($context->link->getAdminLink('AdminLogin'));
+}
+
+if (!$employee->hasAccess(AdminOrdersController::class, Profile::PERMISSION_VIEW)) {
+    throw new PrestaShopException(Tools::displayError('You do not have permission to view this.'));
 }
 
 $function_array = [
@@ -56,11 +62,16 @@ $function_array = [
     'id_supply_order' => 'generateSupplyOrderFormPDF'
 ];
 
-$pdf_controller = new AdminPdfController();
 foreach ($function_array as $var => $function) {
     if (isset($_GET[$var])) {
-        $pdf_controller->{'process'.$function}();
-        exit;
+        $params = ['submitAction' => $function];
+        foreach (['id_order', 'id_order_invoice', 'id_order_slip', 'id_delivery', 'date_from', 'date_to', 'id_order_state', 'id_supply_order'] as $parameter) {
+            if (isset($_GET[$parameter]) && is_scalar($_GET[$parameter])) {
+                $params[$parameter] = $_GET[$parameter];
+            }
+        }
+
+        Tools::redirectAdmin($context->link->getAdminLink('AdminPdf', true, $params));
     }
 }
 
