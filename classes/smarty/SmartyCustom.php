@@ -146,7 +146,10 @@ class SmartyCustomCore extends Smarty
 							WHERE template_hash=\''.pSQL($templateMd5).'\'';
 
         if ($cacheId != null) {
-            $sql .= ' AND cache_id LIKE "'.pSQL((string) $cacheId).'%"';
+            // '_' and '%' are wildcards in LIKE. Unescaped, they match other cache ids
+            // and keep the database from using the full index prefix
+            $prefix = str_replace(['\\', '%', '_'], ['\\\\', '\\%', '\\_'], (string) $cacheId);
+            $sql .= ' AND cache_id LIKE "'.pSQL($prefix).'%"';
         }
 
         if ($compileId != null) {
