@@ -685,6 +685,18 @@ class AdminImportControllerCore extends AdminController
     }
 
     /**
+     * Check whether the current employee may use the import controller.
+     *
+     * @return bool
+     */
+    protected function hasImportPermission()
+    {
+        return isset($this->context->employee)
+            && $this->context->employee->isLoggedBack()
+            && $this->hasViewPermission();
+    }
+
+    /**
      * @return void
      *
      * @throws PrestaShopException
@@ -692,6 +704,10 @@ class AdminImportControllerCore extends AdminController
      */
     public function ajaxProcessuploadCsv()
     {
+        if (!$this->hasImportPermission()) {
+            $this->ajaxDie(json_encode(['error' => $this->l('You do not have permission to import data.')]));
+        }
+
         $filenamePrefix = date('YmdHis').'-';
         $filename = preg_replace('/[^A-Za-z0-9._\-]/', '', $_FILES['file']['name']);
         $extensions = array_keys($this->getFileExtensions());
@@ -1198,6 +1214,12 @@ class AdminImportControllerCore extends AdminController
      */
     public function postProcess()
     {
+        if (!$this->hasImportPermission()) {
+            $this->errors[] = $this->l('You do not have permission to import data.');
+
+            return false;
+        }
+
         /* thirty bees demo mode */
         if (_PS_MODE_DEMO_) {
             $this->errors[] = $this->l('This functionality has been disabled.');
@@ -1256,12 +1278,22 @@ class AdminImportControllerCore extends AdminController
      */
     public function importByGroups($offset = false, $limit = false, &$results = null, $validateOnly = false, $moreStep = 0)
     {
+        if (!$this->hasImportPermission()) {
+            $this->errors[] = $this->l('You do not have permission to import data.');
+
+            return;
+        }
+
         // Check if the CSV file exist
         if (Tools::getValue('filename')) {
             $entityType = $this->getSelectedEntity();
-            $shopIsFeatureActive = Shop::isFeatureActive();
-            // If i am a superadmin, i can truncate table (ONLY IF OFFSET == 0 or false and NOT FOR VALIDATION MODE!)
-            if (!$offset && !$moreStep && !$validateOnly && (($shopIsFeatureActive && $this->context->employee->isSuperAdmin()) || !$shopIsFeatureActive) && Tools::getValue('truncate')) {
+            $truncate = (!$offset && !$moreStep && !$validateOnly && Tools::getValue('truncate'));
+            if ($truncate && !$this->context->employee->isSuperAdmin()) {
+                $this->errors[] = $this->l('You do not have permission to truncate data.');
+
+                return;
+            }
+            if ($truncate) {
                 $this->truncateTables($entityType);
             }
             $doneCount = 0;
@@ -1357,7 +1389,7 @@ class AdminImportControllerCore extends AdminController
             if ($offset !== false && $limit !== false) {
                 $logMessage .= ' '.sprintf($this->l('(from %s to %s)'), $offset, $limit);
             }
-            if (Tools::getValue('truncate')) {
+            if ($truncate) {
                 $logMessage .= ' '.$this->l('with truncate');
             }
             Logger::addLog($logMessage, 1, null, $entityType, null, true, (int) $this->context->employee->id);
@@ -5136,6 +5168,10 @@ class AdminImportControllerCore extends AdminController
      */
     public function ajaxProcessImport()
     {
+        if (!$this->hasImportPermission()) {
+            $this->ajaxDie(json_encode(['errors' => [$this->l('You do not have permission to import data.')]]));
+        }
+
         $offset = Tools::getIntValue('offset');
         $limit = Tools::getIntValue('limit');
         $validateOnly = (Tools::getIntValue('validateOnly') === 1);
